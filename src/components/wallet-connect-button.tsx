@@ -94,7 +94,6 @@ interface ConnectedWalletMenuProps {
   smartAccountStatus: SmartAccountStatus
   isProvisioningSmartAccount: boolean
   smartAccountActionsReady: boolean
-  error: Error | null
   chain: Chain
   usdcFormatted: string
   crtvaiFormatted: string
@@ -113,7 +112,6 @@ function ConnectedWalletMenu({
   smartAccountStatus,
   isProvisioningSmartAccount,
   smartAccountActionsReady,
-  error,
   chain,
   usdcFormatted,
   crtvaiFormatted,
@@ -165,10 +163,7 @@ function ConnectedWalletMenu({
               aria-label="Retry smart wallet setup"
             >
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span className="text-xs">
-                Smart wallet setup failed
-                {error?.message ? `: ${error.message}` : ''}. Tap to retry.
-              </span>
+              <span className="text-xs">Smart wallet setup failed. Select to retry.</span>
             </DropdownMenuItem>
           )}
 
@@ -299,7 +294,6 @@ export function WalletConnectButton({
     retrySmartAccount,
     chain,
     switchChain,
-    error,
     isProvisioningSmartAccount,
   } = useWalletContext()
   const displayAddress = account ?? signerAddress
@@ -341,7 +335,6 @@ export function WalletConnectButton({
       smartAccountStatus={smartAccountStatus}
       isProvisioningSmartAccount={isProvisioningSmartAccount}
       smartAccountActionsReady={smartAccountActionsReady}
-      error={error}
       chain={chain}
       usdcFormatted={usdcFormatted}
       crtvaiFormatted={crtvaiFormatted}

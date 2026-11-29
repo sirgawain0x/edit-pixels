@@ -21,10 +21,18 @@ import {
   alchemyWalletTransport,
   type SmartWalletClient as AlchemySmartWalletClient,
 } from '@alchemy/wallet-apis'
+import { DefaultAddress, predictModularAccountV2Address } from '@alchemy/smart-accounts'
 import { swapActions, type SwapActions } from '@alchemy/wallet-apis/experimental'
-import { createWalletClient, custom, type Chain, type WalletClient, type Address } from 'viem'
+import {
+  createWalletClient,
+  custom,
+  isAddressEqual,
+  type Chain,
+  type WalletClient,
+  type Address,
+} from 'viem'
 import { resolvePrivyApiUrl } from '@/config/privy-api-url'
-import { PIXELS_SMART_ACCOUNT_ID, PIXELS_SMART_ACCOUNT_TYPE } from '@/config/pixels-smart-account'
+import { PIXELS_SMART_ACCOUNT_SALT, PIXELS_SMART_ACCOUNT_TYPE } from '@/config/pixels-smart-account'
 import { ALCHEMY_API_KEY, ALCHEMY_POLICY_ID } from '@/config/alchemy'
 import { DEFAULT_CHAIN, getChainById } from '@/config/chains'
 
@@ -75,16 +83,14 @@ const PRIVY_CLIENT_ID = import.meta.env.VITE_PRIVY_CLIENT_ID
 const PRIVY_API_URL = resolvePrivyApiUrl()
 const isPrivyConfigured = Boolean(PRIVY_APP_ID)
 
-/**
- * App-scoped Alchemy account id (UUID v4 required by wallet_requestAccount).
- * Stable per signer so we get one dedicated Pixels SCA — not a Privy/user/wallet address.
- * Pair with creationHint.accountType 'sma-b' to force ERC-4337, not EIP-7702.
- */
 function WalletContextInner({ children }: { children: ReactNode }) {
   const { ready, authenticated, user, login, logout, connectWallet, getAccessToken } = usePrivy()
   const { wallets, ready: walletsReady } = useWallets()
   const [walletClient, setWalletClient] = useState<WalletClient | null>(null)
-  const [smartAccountAddress, setSmartAccountAddress] = useState<Address | undefined>()
+  const [provisionedAccount, setProvisionedAccount] = useState<{
+    client: SmartWalletClient
+    address: Address
+  }>()
   const [smartAccountStatus, setSmartAccountStatus] = useState<SmartAccountStatus>('idle')
   const [smartAccountRetryKey, setSmartAccountRetryKey] = useState(0)
   const [chain, setChain] = useState<Chain>(DEFAULT_CHAIN)
@@ -97,7 +103,8 @@ function WalletContextInner({ children }: { children: ReactNode }) {
     return embedded ?? wallets[0] ?? null
   }, [wallets, walletsReady])
 
-  const signerAddress = activeWallet ? (activeWallet.address as Address) : undefined
+  const signerAddress =
+    authenticated && activeWallet ? (activeWallet.address as Address) : undefined
 
   useEffect(() => {
     let cancelled = false
@@ -137,49 +144,74 @@ function WalletContextInner({ children }: { children: ReactNode }) {
   // Single smart wallet client — requestAccount runs on this instance so internal
   // account state stays aligned with prepareCalls/sendCalls (avoids EIP-7702).
   const smartWalletClient = useMemo<SmartWalletClient | null>(() => {
-    if (!walletClient || !ALCHEMY_API_KEY) return null
+    if (
+      !ALCHEMY_API_KEY ||
+      !signerAddress ||
+      walletClient?.account?.address !== signerAddress ||
+      walletClient.chain?.id !== chain.id
+    )
+      return null
     return createSmartWalletClient({
       transport: alchemyWalletTransport({ apiKey: ALCHEMY_API_KEY }),
       chain,
       signer: walletClient as never,
       ...(ALCHEMY_POLICY_ID ? { paymaster: { policyId: ALCHEMY_POLICY_ID } } : {}),
     }).extend(swapActions) as SmartWalletClient
-  }, [walletClient, chain])
+  }, [walletClient, chain, signerAddress])
+
+  const smartAccountAddress =
+    provisionedAccount?.client === smartWalletClient ? provisionedAccount.address : undefined
 
   useEffect(() => {
     if (!smartWalletClient || !signerAddress) {
-      setSmartAccountAddress(undefined)
+      setProvisionedAccount(undefined)
       setSmartAccountStatus('idle')
       return
     }
     let cancelled = false
+    let timeoutId: number | undefined
     setSmartAccountStatus('pending')
     void (async () => {
       try {
         const smartAccount = await Promise.race([
           smartWalletClient.requestAccount({
             signerAddress,
-            id: PIXELS_SMART_ACCOUNT_ID,
-            creationHint: { accountType: PIXELS_SMART_ACCOUNT_TYPE },
+            creationHint: {
+              accountType: PIXELS_SMART_ACCOUNT_TYPE,
+              salt: PIXELS_SMART_ACCOUNT_SALT,
+              createAdditional: true,
+            },
           }),
           new Promise<never>((_, reject) => {
-            window.setTimeout(
+            timeoutId = window.setTimeout(
               () => reject(new Error('Smart account provisioning timed out')),
               SMART_ACCOUNT_REQUEST_TIMEOUT_MS,
             )
           }),
         ])
         if (!cancelled) {
-          setSmartAccountAddress(smartAccount.address)
+          const expectedAddress = predictModularAccountV2Address({
+            factoryAddress: DefaultAddress.MAV2_FACTORY,
+            implementationAddress: DefaultAddress.SMAV2_BYTECODE,
+            type: 'SMA',
+            ownerAddress: signerAddress,
+            salt: PIXELS_SMART_ACCOUNT_SALT,
+          })
+          if (!isAddressEqual(smartAccount.address, expectedAddress)) {
+            throw new Error('Smart wallet address does not match the Pixels wallet for this signer')
+          }
+          setProvisionedAccount({ client: smartWalletClient, address: smartAccount.address })
           setSmartAccountStatus('ready')
           setError(null)
         }
       } catch (e) {
         if (!cancelled) {
-          setSmartAccountAddress(undefined)
+          setProvisionedAccount(undefined)
           setSmartAccountStatus('error')
           setError(e instanceof Error ? e : new Error(String(e)))
         }
+      } finally {
+        window.clearTimeout(timeoutId)
       }
     })()
     return () => {
