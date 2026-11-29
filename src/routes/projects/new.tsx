@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Github } from 'lucide-react'
 import { DiscordIcon } from '@/components/brand/discord-icon'
 import { DISCORD_INVITE_URL, GITHUB_REPO_URL } from '@/config/community'
-import type { ProjectFormData } from '@/features/projects/utils/validation'
+import { createProjectFormSchema, type ProjectFormData } from '@/features/projects/utils/validation'
 import { WalletConnectButton } from '@/components/wallet-connect-button'
 import { useWalletContext } from '@/context/wallet-context'
 import { isLocalWorkspaceFolderAvailable } from '@/features/projects/deps/storage-contract'
@@ -22,6 +22,31 @@ import {
 } from '@/features/projects/utils/create-project-flow'
 
 const logger = createLogger('NewProject')
+const PROJECT_DRAFT_KEY = 'pixels:new-project:sign-in-draft:v1'
+const draftSchema = createProjectFormSchema((key) => key)
+
+function readProjectDraft(): ProjectFormData | undefined {
+  try {
+    const draft = window.sessionStorage.getItem(PROJECT_DRAFT_KEY)
+    if (draft === null) return undefined
+    const parsed = draftSchema.safeParse(JSON.parse(draft))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function storeProjectDraft(draft?: ProjectFormData) {
+  try {
+    if (draft) {
+      window.sessionStorage.setItem(PROJECT_DRAFT_KEY, JSON.stringify(draft))
+    } else {
+      window.sessionStorage.removeItem(PROJECT_DRAFT_KEY)
+    }
+  } catch {
+    // Project creation remains available if the browser blocks session storage.
+  }
+}
 
 export const Route = createFileRoute('/projects/new')({
   component: NewProject,
@@ -36,34 +61,41 @@ export const Route = createFileRoute('/projects/new')({
 })
 
 function useWalletCreateGate() {
-  const { configured, ready, authenticated, wallet, connect } = useWalletContext()
-  const requireWallet = configured && ready && !(authenticated && wallet)
+  const { configured, ready, authenticated, connect } = useWalletContext()
+  const isInitializing = configured && !ready
+  const requireWallet = configured && ready && !authenticated
 
   const promptConnect = () => {
-    toast.message('Connect your wallet to continue', {
-      description: 'Wallet connection is required before creating a project.',
-    })
+    toast.message('Sign in to continue creating your project')
     connect()
   }
 
-  return { requireWallet, promptConnect }
+  return { isInitializing, requireWallet, promptConnect }
 }
 
 function NewProject() {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [restoredDraft] = useState(readProjectDraft)
+  const [submittedBeforeSignIn, setSubmittedBeforeSignIn] = useState(false)
   const createProject = useCreateProject()
-  const { requireWallet, promptConnect } = useWalletCreateGate()
+  const { isInitializing, requireWallet, promptConnect } = useWalletCreateGate()
   const createAvailable = isLocalWorkspaceFolderAvailable()
 
   const handleSubmit = async (data: ProjectFormData) => {
+    if (isInitializing) return
+    if (requireWallet) {
+      storeProjectDraft(data)
+      setSubmittedBeforeSignIn(true)
+    }
     if (!runCreatePreflight({ requireWallet, createAvailable, promptConnect, t })) return
 
     setIsSubmitting(true)
     const result = await createProject(data)
     const projectId = getCreatedProjectId(result)
     if (projectId) {
+      storeProjectDraft()
       navigate({ to: '/editor/$projectId', params: { projectId } })
       return
     }
@@ -107,7 +139,15 @@ function NewProject() {
       <div className="max-w-7xl mx-auto px-6 py-8">
         {requireWallet ? (
           <div className="mb-6 rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
-            Connect your wallet to create a project and use AI features.
+            Sign in to create a project and use AI features.
+          </div>
+        ) : null}
+        {!isInitializing && !requireWallet && (restoredDraft || submittedBeforeSignIn) ? (
+          <div
+            className="mb-6 rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground"
+            role="status"
+          >
+            Your project details are ready. Select Create Project to continue.
           </div>
         ) : null}
         {!createAvailable ? (
@@ -120,8 +160,9 @@ function NewProject() {
         ) : null}
         <InlineCreateProjectForm
           onSubmit={handleSubmit}
+          defaultValues={restoredDraft}
           isSubmitting={isSubmitting}
-          submitDisabled={!createAvailable}
+          submitDisabled={!createAvailable || isInitializing}
         />
       </div>
     </div>
