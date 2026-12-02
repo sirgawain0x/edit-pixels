@@ -43,20 +43,16 @@ function isDeadOAuthTxStatus(status: number): boolean {
   return status === 404 || status === 410
 }
 
-export function mapConsentContextError(status: number): string {
+function mapConsentContextError(status: number): string {
   if (status === 401) return OAUTH_CONSENT_SESSION_RETRY
   if (isDeadOAuthTxStatus(status)) return OAUTH_CONSENT_DEAD_TX
   return 'Unable to load authorization request details.'
 }
 
-export function mapConsentDecisionError(status: number): string {
+function mapConsentDecisionError(status: number): string {
   if (status === 401) return OAUTH_CONSENT_SESSION_RETRY
   if (isDeadOAuthTxStatus(status)) return OAUTH_CONSENT_DEAD_TX
   return 'Unable to complete authorization. Restart the connection flow from your AI app.'
-}
-
-export function isOAuthConsentSessionRetryError(error: string | null): boolean {
-  return error === OAUTH_CONSENT_SESSION_RETRY
 }
 
 async function fetchConsentContext(
@@ -279,6 +275,25 @@ function SessionRetryPrompt({ onReconnect }: { onReconnect: () => void }) {
   )
 }
 
+function ConsentErrorAlerts({
+  error,
+  onReconnect,
+}: {
+  error: string | null
+  onReconnect: () => void
+}) {
+  if (!error) return null
+  const sessionRetry = error === OAUTH_CONSENT_SESSION_RETRY
+  return (
+    <>
+      <p role="alert" className="text-sm text-destructive">
+        {error}
+      </p>
+      {sessionRetry ? <SessionRetryPrompt onReconnect={onReconnect} /> : null}
+    </>
+  )
+}
+
 function consentSessionStillMatches(
   submitEpoch: number,
   submitAccountKey: string | undefined,
@@ -350,17 +365,22 @@ async function executeConsentDecisionSubmit(args: {
   return { accepted: true, userError: null }
 }
 
-export function OAuthConsentPage({
+// fallow-ignore-next-line complexity
+function OAuthConsentAuthenticatedPanel({
   txId,
-  onNavigate = (url: string) => {
-    window.location.assign(url)
-  },
+  connect,
+  disconnect,
+  getAccessToken,
+  onNavigate,
+  user,
 }: {
   txId: string
-  onNavigate?: (url: string) => void
+  connect: () => void
+  disconnect: () => Promise<void>
+  getAccessToken: () => Promise<string | null>
+  onNavigate: (url: string) => void
+  user: ReturnType<typeof useWalletContext>['user']
 }) {
-  const { configured, ready, authenticated, connect, disconnect, user, getAccessToken } =
-    useWalletContext()
   const [context, setContext] = useState<OAuthConsentContext | null>(null)
   const [loadingContext, setLoadingContext] = useState(false)
   const [grants, setGrants] = useState<ConnectedAppGrant[]>([])
@@ -396,7 +416,6 @@ export function OAuthConsentPage({
     submitting.current = false
     sessionEpoch.current += 1
 
-    if (!ready || !authenticated) return
     let cancelled = false
     async function sync() {
       setLoadingContext(true)
@@ -413,7 +432,7 @@ export function OAuthConsentPage({
     return () => {
       cancelled = true
     }
-  }, [ready, authenticated, accountKey, getAccessToken, txId])
+  }, [accountKey, getAccessToken, txId])
 
   async function signOut() {
     if (decisionInFlight) return
@@ -484,6 +503,42 @@ export function OAuthConsentPage({
   }
 
   return (
+    <>
+      {txId ? (
+        <ConsentRequestCard
+          loading={loadingContext}
+          context={context}
+          identity={identity}
+          pending={pending}
+          onDecision={(decision) => void submitDecision(decision)}
+        />
+      ) : null}
+      <ConsentErrorAlerts error={error} onReconnect={connect} />
+      <ConnectedAppsCard
+        grants={grants}
+        grantsError={grantsError}
+        revokingId={revokingId}
+        signOutDisabled={decisionInFlight}
+        onRevoke={(grantId) => void revokeGrant(grantId)}
+        onSignOut={() => void signOut()}
+      />
+    </>
+  )
+}
+
+export function OAuthConsentPage({
+  txId,
+  onNavigate = (url: string) => {
+    window.location.assign(url)
+  },
+}: {
+  txId: string
+  onNavigate?: (url: string) => void
+}) {
+  const { configured, ready, authenticated, connect, disconnect, user, getAccessToken } =
+    useWalletContext()
+
+  return (
     <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-6 px-6 py-12">
       <div className="flex items-center gap-3">
         <PixelsLogo className="h-7 w-auto" />
@@ -497,33 +552,14 @@ export function OAuthConsentPage({
       ) : !authenticated ? (
         <SignInPrompt onConnect={connect} />
       ) : (
-        <>
-          {txId ? (
-            <ConsentRequestCard
-              loading={loadingContext}
-              context={context}
-              identity={identity}
-              pending={pending}
-              onDecision={(decision) => void submitDecision(decision)}
-            />
-          ) : null}
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-          {isOAuthConsentSessionRetryError(error) ? (
-            <SessionRetryPrompt onReconnect={connect} />
-          ) : null}
-          <ConnectedAppsCard
-            grants={grants}
-            grantsError={grantsError}
-            revokingId={revokingId}
-            signOutDisabled={decisionInFlight}
-            onRevoke={(grantId) => void revokeGrant(grantId)}
-            onSignOut={() => void signOut()}
-          />
-        </>
+        <OAuthConsentAuthenticatedPanel
+          txId={txId}
+          connect={connect}
+          disconnect={disconnect}
+          getAccessToken={getAccessToken}
+          onNavigate={onNavigate}
+          user={user}
+        />
       )}
     </main>
   )
