@@ -254,8 +254,10 @@ function consentSessionStillMatches(
   sessionEpoch: { current: number },
   accountKeyRef: { current: string | undefined },
   txIdRef: { current: string },
+  isMounted: { current: boolean },
 ): boolean {
   return (
+    isMounted.current &&
     submitEpoch === sessionEpoch.current &&
     submitAccountKey === accountKeyRef.current &&
     submitTxId === txIdRef.current
@@ -292,6 +294,7 @@ async function executeConsentDecisionSubmit(args: {
   sessionEpoch: { current: number }
   accountKeyRef: { current: string | undefined }
   txIdRef: { current: string }
+  isMounted: { current: boolean }
   onNavigate: (url: string) => void
 }): Promise<{ accepted: boolean; userError: string | null }> {
   const token = await args.getAccessToken()
@@ -309,6 +312,7 @@ async function executeConsentDecisionSubmit(args: {
       args.sessionEpoch,
       args.accountKeyRef,
       args.txIdRef,
+      args.isMounted,
     )
   ) {
     args.onNavigate(result.redirectUrl)
@@ -333,9 +337,11 @@ export function OAuthConsentPage({
   const [grantsError, setGrantsError] = useState<string | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
   const [pending, setPending] = useState<Decision | null>(null)
+  const [decisionInFlight, setDecisionInFlight] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const submitting = useRef(false)
   const sessionEpoch = useRef(0)
+  const isMounted = useRef(true)
   const accountKeyRef = useRef(user?.id)
   accountKeyRef.current = user?.id
   const txIdRef = useRef(txId)
@@ -344,10 +350,19 @@ export function OAuthConsentPage({
   const accountKey = user?.id
 
   useEffect(() => {
+    isMounted.current = true
+    return () => {
+      isMounted.current = false
+      sessionEpoch.current += 1
+    }
+  }, [])
+
+  useEffect(() => {
     setGrants([])
     setGrantsError(null)
     setContext(null)
     setPending(null)
+    setDecisionInFlight(false)
     submitting.current = false
     sessionEpoch.current += 1
 
@@ -371,7 +386,7 @@ export function OAuthConsentPage({
   }, [ready, authenticated, accountKey, getAccessToken, txId])
 
   async function signOut() {
-    if (pending !== null) return
+    if (decisionInFlight) return
     sessionEpoch.current += 1
     await disconnect()
   }
@@ -379,6 +394,7 @@ export function OAuthConsentPage({
   async function submitDecision(decision: Decision) {
     if (submitting.current || !txId || !context) return
     submitting.current = true
+    setDecisionInFlight(true)
     const submitEpoch = sessionEpoch.current
     const submitAccountKey = accountKey
     const submitTxId = txId
@@ -396,6 +412,7 @@ export function OAuthConsentPage({
         sessionEpoch,
         accountKeyRef,
         txIdRef,
+        isMounted,
         onNavigate,
       })
       if (outcome.userError) {
@@ -407,6 +424,7 @@ export function OAuthConsentPage({
       setError('Network error while submitting your decision. Please try again.')
     } finally {
       submitting.current = false
+      setDecisionInFlight(false)
       if (!decisionAccepted) setPending(null)
     }
   }
@@ -468,7 +486,7 @@ export function OAuthConsentPage({
             grants={grants}
             grantsError={grantsError}
             revokingId={revokingId}
-            signOutDisabled={pending !== null}
+            signOutDisabled={decisionInFlight}
             onRevoke={(grantId) => void revokeGrant(grantId)}
             onSignOut={() => void signOut()}
           />
