@@ -181,12 +181,14 @@ function ConnectedAppsCard({
   grants,
   grantsError,
   revokingId,
+  signOutDisabled,
   onRevoke,
   onSignOut,
 }: {
   grants: ConnectedAppGrant[]
   grantsError: string | null
   revokingId: string | null
+  signOutDisabled: boolean
   onRevoke: (grantId: string) => void
   onSignOut: () => void
 }) {
@@ -194,7 +196,7 @@ function ConnectedAppsCard({
     <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-6">
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold">Connected AI Applications</h2>
-        <Button variant="ghost" size="sm" onClick={onSignOut}>
+        <Button variant="ghost" size="sm" disabled={signOutDisabled} onClick={onSignOut}>
           Sign out
         </Button>
       </div>
@@ -245,6 +247,21 @@ function SignInPrompt({ onConnect }: { onConnect: () => void }) {
   )
 }
 
+function consentSessionStillMatches(
+  submitEpoch: number,
+  submitAccountKey: string | undefined,
+  submitTxId: string,
+  sessionEpoch: { current: number },
+  accountKeyRef: { current: string | undefined },
+  txIdRef: { current: string },
+): boolean {
+  return (
+    submitEpoch === sessionEpoch.current &&
+    submitAccountKey === accountKeyRef.current &&
+    submitTxId === txIdRef.current
+  )
+}
+
 async function postConsentDecision(
   token: string,
   txId: string,
@@ -263,6 +280,40 @@ async function postConsentDecision(
     }
   }
   return (await res.json()) as { redirectUrl?: string }
+}
+
+async function executeConsentDecisionSubmit(args: {
+  decision: Decision
+  txId: string
+  getAccessToken: () => Promise<string | null>
+  submitEpoch: number
+  submitAccountKey: string | undefined
+  submitTxId: string
+  sessionEpoch: { current: number }
+  accountKeyRef: { current: string | undefined }
+  txIdRef: { current: string }
+  onNavigate: (url: string) => void
+}): Promise<{ accepted: boolean; userError: string | null }> {
+  const token = await args.getAccessToken()
+  if (!token) {
+    return { accepted: false, userError: 'Your session has expired. Sign in again before retrying.' }
+  }
+  const result = await postConsentDecision(token, args.txId, args.decision)
+  if (result.error) return { accepted: false, userError: result.error }
+  if (
+    result.redirectUrl &&
+    consentSessionStillMatches(
+      args.submitEpoch,
+      args.submitAccountKey,
+      args.submitTxId,
+      args.sessionEpoch,
+      args.accountKeyRef,
+      args.txIdRef,
+    )
+  ) {
+    args.onNavigate(result.redirectUrl)
+  }
+  return { accepted: true, userError: null }
 }
 
 export function OAuthConsentPage({
@@ -284,6 +335,11 @@ export function OAuthConsentPage({
   const [pending, setPending] = useState<Decision | null>(null)
   const [error, setError] = useState<string | null>(null)
   const submitting = useRef(false)
+  const sessionEpoch = useRef(0)
+  const accountKeyRef = useRef(user?.id)
+  accountKeyRef.current = user?.id
+  const txIdRef = useRef(txId)
+  txIdRef.current = txId
   const identity = user?.email?.address ?? user?.wallet?.address ?? user?.id
   const accountKey = user?.id
 
@@ -291,6 +347,9 @@ export function OAuthConsentPage({
     setGrants([])
     setGrantsError(null)
     setContext(null)
+    setPending(null)
+    submitting.current = false
+    sessionEpoch.current += 1
 
     if (!ready || !authenticated) return
     let cancelled = false
@@ -311,25 +370,39 @@ export function OAuthConsentPage({
     }
   }, [ready, authenticated, accountKey, getAccessToken, txId])
 
+  async function signOut() {
+    if (pending !== null) return
+    sessionEpoch.current += 1
+    await disconnect()
+  }
+
   async function submitDecision(decision: Decision) {
     if (submitting.current || !txId || !context) return
     submitting.current = true
+    const submitEpoch = sessionEpoch.current
+    const submitAccountKey = accountKey
+    const submitTxId = txId
     setPending(decision)
     setError(null)
     let decisionAccepted = false
     try {
-      const token = await getAccessToken()
-      if (!token) {
-        setError('Your session has expired. Sign in again before retrying.')
+      const outcome = await executeConsentDecisionSubmit({
+        decision,
+        txId,
+        getAccessToken,
+        submitEpoch,
+        submitAccountKey,
+        submitTxId,
+        sessionEpoch,
+        accountKeyRef,
+        txIdRef,
+        onNavigate,
+      })
+      if (outcome.userError) {
+        setError(outcome.userError)
         return
       }
-      const result = await postConsentDecision(token, txId, decision)
-      if (result.error) {
-        setError(result.error)
-        return
-      }
-      decisionAccepted = true
-      if (result.redirectUrl) onNavigate(result.redirectUrl)
+      decisionAccepted = outcome.accepted
     } catch {
       setError('Network error while submitting your decision. Please try again.')
     } finally {
@@ -395,8 +468,9 @@ export function OAuthConsentPage({
             grants={grants}
             grantsError={grantsError}
             revokingId={revokingId}
+            signOutDisabled={pending !== null}
             onRevoke={(grantId) => void revokeGrant(grantId)}
-            onSignOut={() => void disconnect()}
+            onSignOut={() => void signOut()}
           />
         </>
       )}

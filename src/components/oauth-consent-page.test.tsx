@@ -223,6 +223,132 @@ describe('OAuthConsentPage', () => {
     expect(screen.getByText('Claude')).toBeTruthy()
   })
 
+  it('disables sign out while a decision request is in flight', async () => {
+    let resolveDecision!: (value: Response) => void
+    const decisionPromise = new Promise<Response>((resolve) => {
+      resolveDecision = resolve
+    })
+
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-123',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+      .mockImplementationOnce((url: string) => {
+        if (url === '/api/oauth-consent-decision') return decisionPromise
+        return Promise.resolve(new Response('{}', { status: 404 }))
+      })
+
+    render(<OAuthConsentPage txId="tx-123" />)
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve access' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled())
+
+    resolveDecision(new Response(JSON.stringify({ redirectUrl: 'https://cb.example' }), { status: 200 }))
+  })
+
+  it('does not navigate after the account changes during a pending decision', async () => {
+    const onNavigate = vi.fn()
+    let resolveDecision!: (value: Response) => void
+    const decisionPromise = new Promise<Response>((resolve) => {
+      resolveDecision = resolve
+    })
+
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-123',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+      .mockImplementationOnce((url: string) => {
+        if (url === '/api/oauth-consent-decision') return decisionPromise
+        return Promise.resolve(new Response('{}', { status: 404 }))
+      })
+
+    const view = render(<OAuthConsentPage txId="tx-123" onNavigate={onNavigate} />)
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Approve access' }))
+
+    const callsBeforeAccountSwitch = fetchMock.mock.calls.length
+    wallet.user = { ...wallet.user, id: 'did:privy:creator-2' }
+    view.rerender(<OAuthConsentPage txId="tx-123" onNavigate={onNavigate} />)
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBeforeAccountSwitch))
+
+    resolveDecision(
+      new Response(JSON.stringify({ redirectUrl: 'https://cb.example/continue' }), { status: 200 }),
+    )
+    await waitFor(() => expect(onNavigate).not.toHaveBeenCalled())
+  })
+
+  it('enables approve and deny for a new tx after a completed decision on another tx', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-123',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grantId: 'grant-2' }), { status: 200 }))
+
+    const view = render(<OAuthConsentPage txId="tx-123" />)
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Approve access' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approving…' })).toBeDisabled())
+
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-456',
+            clientId: 'client-claude',
+            clientName: 'Claude',
+            redirectHost: 'claude.ai',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+
+    view.rerender(<OAuthConsentPage txId="tx-456" />)
+    await waitFor(() => expect(screen.getByText('Connect Claude')).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Approve access' })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Deny' })).not.toBeDisabled()
+  })
+
   it('disables decision buttons after a successful handoff without redirectUrl', async () => {
     fetchMock
       .mockResolvedValueOnce(
