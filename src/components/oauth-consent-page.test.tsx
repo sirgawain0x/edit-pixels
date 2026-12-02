@@ -1,0 +1,140 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+import { OAuthConsentPage } from './oauth-consent-page'
+
+const wallet = vi.hoisted(() => ({
+  configured: true,
+  ready: true,
+  authenticated: true,
+  connect: vi.fn(),
+  disconnect: vi.fn(),
+  user: { id: 'did:privy:creator-1', email: { address: 'creator@example.com' } },
+  getAccessToken: vi.fn(),
+}))
+
+vi.mock('@/context/wallet-context', () => ({ useWalletContext: () => wallet }))
+
+const fetchMock = vi.fn()
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  fetchMock.mockReset()
+  wallet.configured = true
+  wallet.ready = true
+  wallet.authenticated = true
+  wallet.getAccessToken.mockResolvedValue('privy-session-jwt')
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('OAuthConsentPage', () => {
+  it('requires Privy sign-in before loading consent details', () => {
+    wallet.authenticated = false
+    render(<OAuthConsentPage txId="tx-123" />)
+    expect(screen.getByRole('button', { name: 'Sign in to continue' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to continue' }))
+    expect(wallet.connect).toHaveBeenCalledOnce()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('loads consent context, submits approval handoff, and redirects to callback URL without Privy token', async () => {
+    const onNavigate = vi.fn()
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-123',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read', 'pixels:generate'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            grants: [
+              {
+                grantId: 'grant-1',
+                clientId: 'client-claude',
+                clientName: 'Claude',
+                scopes: ['pixels:read'],
+                createdAtMs: Date.now(),
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            grantId: 'grant-2',
+            redirectUrl: 'https://chatgpt.com/connector_platform_oauth_redirect?code=abc&state=s1',
+          }),
+          { status: 200 },
+        ),
+      )
+
+    render(<OAuthConsentPage txId="tx-123" onNavigate={onNavigate} />)
+
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+    expect(screen.getByText('chatgpt.com')).toBeTruthy()
+    expect(screen.getAllByText('pixels:read').length).toBeGreaterThan(0)
+    expect(screen.getByText('pixels:generate')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve access' }))
+
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith(
+        'https://chatgpt.com/connector_platform_oauth_redirect?code=abc&state=s1',
+      ),
+    )
+
+    // Verify Privy token was sent only to our same-origin API, never in redirect URL
+    expect(onNavigate.mock.calls[0]?.[0]).not.toContain('privy-session-jwt')
+  })
+
+  it('allows revoking an individual connected AI application', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            grants: [
+              {
+                grantId: 'grant-claude',
+                clientId: 'client-claude',
+                clientName: 'Claude',
+                scopes: ['pixels:read', 'pixels:generate'],
+                createdAtMs: Date.now(),
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ revoked: true }), { status: 200 }))
+
+    render(<OAuthConsentPage txId="" />)
+
+    await waitFor(() => expect(screen.getByText('Claude')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+
+    await waitFor(() => expect(screen.getByText('No connected AI applications yet.')).toBeTruthy())
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/oauth-connections?grantId=grant-claude',
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer privy-session-jwt' },
+      }),
+    )
+  })
+})
