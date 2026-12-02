@@ -36,7 +36,7 @@ async function fetchConsentContext(
 ): Promise<{ context: OAuthConsentContext | null; error: string | null }> {
   const res = await fetch(`/api/oauth-consent-context?tx=${encodeURIComponent(txId)}`, {
     headers: { Authorization: `Bearer ${token}` },
-    credentials: 'omit',
+    credentials: 'same-origin',
     referrerPolicy: 'no-referrer',
   })
   if (res.ok) return { context: (await res.json()) as OAuthConsentContext, error: null }
@@ -48,7 +48,7 @@ async function fetchConnectedGrants(
 ): Promise<{ grants: ConnectedAppGrant[]; error: string | null }> {
   const res = await fetch('/api/oauth-connections', {
     headers: { Authorization: `Bearer ${token}` },
-    credentials: 'omit',
+    credentials: 'same-origin',
     referrerPolicy: 'no-referrer',
   })
   if (!res.ok) {
@@ -140,7 +140,7 @@ async function postConsentDecision(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ txId, decision }),
-    credentials: 'omit',
+    credentials: 'same-origin',
     referrerPolicy: 'no-referrer',
   })
   if (!res.ok) {
@@ -207,7 +207,7 @@ export async function revokeOAuthConnectionGrant(
     const res = await fetch(`/api/oauth-connections?grantId=${encodeURIComponent(grantId)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
-      credentials: 'omit',
+      credentials: 'same-origin',
       referrerPolicy: 'no-referrer',
     })
     if (res.ok) return { ok: true }
