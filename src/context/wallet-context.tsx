@@ -49,6 +49,8 @@ export interface WalletContextValue {
   configured: boolean
   connect: () => void
   disconnect: () => Promise<void>
+  /** Clears the Privy session and opens login again (not connectWallet on an existing session). */
+  reauthenticate: () => Promise<void>
   wallet: ConnectedWallet | null
   /** Alchemy ERC-4337 smart account — used for balances, onramp, and on-chain ops. */
   account: Address | undefined
@@ -239,6 +241,12 @@ function WalletContextInner({ children }: { children: ReactNode }) {
     await logout()
   }, [logout])
 
+  const reauthenticate = useCallback(async () => {
+    setError(null)
+    await logout()
+    login()
+  }, [logout, login])
+
   const switchChain = useCallback(
     async (chainId: number) => {
       if (!activeWallet) return
@@ -257,6 +265,7 @@ function WalletContextInner({ children }: { children: ReactNode }) {
       configured: true,
       connect,
       disconnect,
+      reauthenticate,
       wallet: activeWallet,
       account: smartAccountAddress,
       signerAddress,
@@ -277,6 +286,7 @@ function WalletContextInner({ children }: { children: ReactNode }) {
       authenticated,
       connect,
       disconnect,
+      reauthenticate,
       activeWallet,
       smartAccountAddress,
       signerAddress,
@@ -315,6 +325,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         })
       },
       disconnect: async () => {},
+      reauthenticate: async () => {},
       wallet: null,
       account: undefined,
       signerAddress: undefined,
