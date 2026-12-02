@@ -33,7 +33,7 @@ import {
 } from 'viem'
 import { resolvePrivyApiUrl } from '@/config/privy-api-url'
 import { PIXELS_SMART_ACCOUNT_SALT, PIXELS_SMART_ACCOUNT_TYPE } from '@/config/pixels-smart-account'
-import { ALCHEMY_API_KEY, ALCHEMY_POLICY_ID } from '@/config/alchemy'
+import { getAlchemyProxyUrl } from '@/config/alchemy'
 import { DEFAULT_CHAIN, getChainById } from '@/config/chains'
 
 type SmartWalletClient = AlchemySmartWalletClient & SwapActions
@@ -147,19 +147,25 @@ function WalletContextInner({ children }: { children: ReactNode }) {
   // account state stays aligned with prepareCalls/sendCalls (avoids EIP-7702).
   const smartWalletClient = useMemo<SmartWalletClient | null>(() => {
     if (
-      !ALCHEMY_API_KEY ||
       !signerAddress ||
       walletClient?.account?.address !== signerAddress ||
       walletClient.chain?.id !== chain.id
     )
       return null
     return createSmartWalletClient({
-      transport: alchemyWalletTransport({ apiKey: ALCHEMY_API_KEY }),
+      transport: alchemyWalletTransport({
+        url: getAlchemyProxyUrl('wallet'),
+        fetchFn: async (input, init) => {
+          const token = await getAccessToken()
+          const headers = new Headers(init?.headers)
+          if (token) headers.set('Authorization', `Bearer ${token}`)
+          return fetch(input, { ...init, headers, credentials: 'same-origin' })
+        },
+      }),
       chain,
       signer: walletClient as never,
-      ...(ALCHEMY_POLICY_ID ? { paymaster: { policyId: ALCHEMY_POLICY_ID } } : {}),
     }).extend(swapActions) as SmartWalletClient
-  }, [walletClient, chain, signerAddress])
+  }, [walletClient, chain, signerAddress, getAccessToken])
 
   const smartAccountAddress =
     provisionedAccount?.client === smartWalletClient ? provisionedAccount.address : undefined
