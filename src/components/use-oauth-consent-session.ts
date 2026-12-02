@@ -4,6 +4,7 @@ import {
   type Decision,
   type OAuthConsentContext,
   fetchInitialOAuthState,
+  OAUTH_REVOKE_SESSION_ERROR,
   revokeOAuthConnectionGrant,
 } from './oauth-consent-api'
 import { useConsentDecision } from './use-consent-decision'
@@ -97,6 +98,8 @@ export function useOAuthConsentSession(args: {
       } else {
         setError(outcome.userError)
       }
+    } catch {
+      setError(OAUTH_REVOKE_SESSION_ERROR)
     } finally {
       setRevokingId(null)
     }

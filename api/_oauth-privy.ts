@@ -83,12 +83,20 @@ export async function forwardOAuthServerRequest(
   const hasBody = init.body !== undefined
   if (hasBody) headers['Content-Type'] = 'application/json'
 
-  const upstream = await fetch(`${serverConfig.baseUrl}${path}`, {
-    method: init.method,
-    headers,
-    body: hasBody ? JSON.stringify(init.body) : undefined,
-    signal: AbortSignal.timeout(10_000),
-  })
+  let upstream: Response
+  try {
+    upstream = await fetch(`${serverConfig.baseUrl}${path}`, {
+      method: init.method,
+      headers,
+      body: hasBody ? JSON.stringify(init.body) : undefined,
+      signal: AbortSignal.timeout(10_000),
+    })
+  } catch {
+    return Response.json(
+      { error: 'OAuth authorization service unavailable' },
+      { status: 502, headers: OAUTH_NO_STORE_HEADERS },
+    )
+  }
   const payload = await upstream.json().catch(() => ({ error: 'Upstream error' }))
   return Response.json(payload, { status: upstream.status, headers: OAUTH_NO_STORE_HEADERS })
 }
