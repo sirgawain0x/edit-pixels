@@ -108,6 +108,17 @@ describe('POST /api/alchemy-rpc', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
+  it('rejects invalid JSON-RPC payloads', async () => {
+    const res = await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=base', {
+        method: 'POST',
+        body: JSON.stringify({ id: null }),
+      }),
+    )
+    expect(res.status).toBe(400)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
   it('falls back to public Base RPC when Alchemy returns 401 on target=base', async () => {
     fetchSpy
       .mockResolvedValueOnce(new Response('Unauthorized', { status: 401 }))

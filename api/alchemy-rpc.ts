@@ -149,17 +149,20 @@ function parseTarget(request: Request): ProxyTarget | null {
   return null
 }
 
+function normalizeRpcId(raw: unknown): string | number | null {
+  if (typeof raw === 'string' || typeof raw === 'number' || raw === null) return raw
+  return 1
+}
+
 function parseRpcBody(raw: unknown): JsonRpcBody | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const record = raw as Record<string, unknown>
-  if (typeof record.method !== 'string' || !record.method.trim()) return null
+  const method = typeof record.method === 'string' ? record.method.trim() : ''
+  if (!method) return null
   return {
     jsonrpc: typeof record.jsonrpc === 'string' ? record.jsonrpc : '2.0',
-    id:
-      typeof record.id === 'string' || typeof record.id === 'number' || record.id === null
-        ? record.id
-        : 1,
-    method: record.method.trim(),
+    id: normalizeRpcId(record.id),
+    method,
     params: Array.isArray(record.params) ? record.params : [],
   }
 }
