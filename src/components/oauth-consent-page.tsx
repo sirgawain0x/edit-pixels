@@ -39,9 +39,7 @@ async function fetchConsentContext(
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
   })
-  if (res.ok) {
-    return { context: (await res.json()) as OAuthConsentContext, error: null }
-  }
+  if (res.ok) return { context: (await res.json()) as OAuthConsentContext, error: null }
   const error =
     res.status === 404
       ? 'This authorization request has expired or was already used. Restart connecting from your AI app.'
@@ -58,6 +56,55 @@ async function fetchConnectedGrants(token: string): Promise<ConnectedAppGrant[]>
   if (!res.ok) return []
   const data = (await res.json()) as { grants?: ConnectedAppGrant[] }
   return (data.grants ?? []).filter((g) => !g.revokedAtMs)
+}
+
+async function fetchInitialOAuthState(
+  txId: string,
+  getAccessToken: () => Promise<string | null>,
+): Promise<{
+  context: OAuthConsentContext | null
+  grants: ConnectedAppGrant[]
+  error: string | null
+}> {
+  try {
+    const token = await getAccessToken()
+    if (!token) {
+      return {
+        context: null,
+        grants: [],
+        error: 'Your session has expired. Sign out and sign in again to continue.',
+      }
+    }
+    const consentResult = txId
+      ? await fetchConsentContext(txId, token)
+      : { context: null, error: null }
+    const grants = await fetchConnectedGrants(token)
+    return { context: consentResult.context, grants, error: consentResult.error }
+  } catch {
+    return {
+      context: null,
+      grants: [],
+      error: 'Unable to reach Creative Pixels authorization service. Please try again.',
+    }
+  }
+}
+
+function ScopePermissionList({ scopes }: { scopes: string[] }) {
+  return (
+    <div className="space-y-2 rounded-lg bg-muted/40 p-4">
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        Requested permissions
+      </p>
+      <ul className="space-y-2 text-sm">
+        {scopes.map((scope) => (
+          <li key={scope} className="flex flex-col">
+            <span className="font-mono text-xs text-foreground">{scope}</span>
+            <span className="text-muted-foreground">{SCOPE_DESCRIPTIONS[scope] ?? scope}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 function ConsentRequestCard({
@@ -91,25 +138,10 @@ function ConsentRequestCard({
           <span className="font-mono text-foreground">{context.redirectHost}</span>.
         </p>
       </div>
-
       {identity ? (
         <p className="break-all text-xs text-muted-foreground">Signed in as {identity}</p>
       ) : null}
-
-      <div className="space-y-2 rounded-lg bg-muted/40 p-4">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Requested permissions
-        </p>
-        <ul className="space-y-2 text-sm">
-          {context.scopes.map((scope) => (
-            <li key={scope} className="flex flex-col">
-              <span className="font-mono text-xs text-foreground">{scope}</span>
-              <span className="text-muted-foreground">{SCOPE_DESCRIPTIONS[scope] ?? scope}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-
+      <ScopePermissionList scopes={context.scopes} />
       <div className="flex gap-3">
         <Button disabled={pending !== null} onClick={() => onDecision('approve')}>
           {pending === 'approve' ? 'Approving…' : 'Approve access'}
@@ -172,6 +204,39 @@ function ConnectedAppsCard({
   )
 }
 
+function SignInPrompt({ onConnect }: { onConnect: () => void }) {
+  return (
+    <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6">
+      <h1 className="text-xl font-semibold">Sign in to Creative Pixels</h1>
+      <p className="text-sm text-muted-foreground">
+        Sign in with your existing Pixels account to review and approve AI application access.
+      </p>
+      <Button onClick={onConnect}>Sign in to continue</Button>
+    </section>
+  )
+}
+
+async function postConsentDecision(
+  token: string,
+  txId: string,
+  decision: Decision,
+  approvedScopes: string[],
+): Promise<{ redirectUrl?: string; error?: string }> {
+  const res = await fetch('/api/oauth-consent-decision', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ txId, decision, approvedScopes }),
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+  })
+  if (!res.ok) {
+    return {
+      error: 'Unable to complete authorization. Restart the connection flow from your AI app.',
+    }
+  }
+  return (await res.json()) as { redirectUrl?: string }
+}
+
 export function OAuthConsentPage({
   txId,
   onNavigate = (url: string) => {
@@ -195,35 +260,17 @@ export function OAuthConsentPage({
   useEffect(() => {
     if (!ready || !authenticated) return
     let cancelled = false
-
-    async function load() {
+    async function sync() {
       setLoadingContext(true)
       setError(null)
-      try {
-        const token = await getAccessToken()
-        if (cancelled) return
-        if (!token) {
-          setError('Your session has expired. Sign out and sign in again to continue.')
-          return
-        }
-        if (txId) {
-          const result = await fetchConsentContext(txId, token)
-          if (cancelled) return
-          setContext(result.context)
-          if (result.error) setError(result.error)
-        }
-        const activeGrants = await fetchConnectedGrants(token)
-        if (!cancelled) setGrants(activeGrants)
-      } catch {
-        if (!cancelled) {
-          setError('Unable to reach Creative Pixels authorization service. Please try again.')
-        }
-      } finally {
-        if (!cancelled) setLoadingContext(false)
-      }
+      const state = await fetchInitialOAuthState(txId, getAccessToken)
+      if (cancelled) return
+      setContext(state.context)
+      setGrants(state.grants)
+      setError(state.error)
+      setLoadingContext(false)
     }
-
-    void load()
+    void sync()
     return () => {
       cancelled = true
     }
@@ -240,19 +287,9 @@ export function OAuthConsentPage({
         setError('Your session has expired. Sign in again before retrying.')
         return
       }
-      const res = await fetch('/api/oauth-consent-decision', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ txId, decision, approvedScopes: context.scopes }),
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-      })
-      if (!res.ok) {
-        setError('Unable to complete authorization. Restart the connection flow from your AI app.')
-        return
-      }
-      const data = (await res.json()) as { redirectUrl?: string }
-      if (data.redirectUrl) onNavigate(data.redirectUrl)
+      const result = await postConsentDecision(token, txId, decision, context.scopes)
+      if (result.error) setError(result.error)
+      else if (result.redirectUrl) onNavigate(result.redirectUrl)
     } catch {
       setError('Network error while submitting your decision. Please try again.')
     } finally {
@@ -273,11 +310,8 @@ export function OAuthConsentPage({
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
       })
-      if (res.ok) {
-        setGrants((prev) => prev.filter((g) => g.grantId !== grantId))
-      } else {
-        setError('Unable to revoke application access.')
-      }
+      if (res.ok) setGrants((prev) => prev.filter((g) => g.grantId !== grantId))
+      else setError('Unable to revoke application access.')
     } finally {
       setRevokingId(null)
     }
@@ -295,13 +329,7 @@ export function OAuthConsentPage({
       ) : !ready ? (
         <p role="status">Loading sign-in…</p>
       ) : !authenticated ? (
-        <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6">
-          <h1 className="text-xl font-semibold">Sign in to Creative Pixels</h1>
-          <p className="text-sm text-muted-foreground">
-            Sign in with your existing Pixels account to review and approve AI application access.
-          </p>
-          <Button onClick={connect}>Sign in to continue</Button>
-        </section>
+        <SignInPrompt onConnect={connect} />
       ) : (
         <>
           {txId ? (
