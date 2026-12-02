@@ -493,6 +493,49 @@ describe('OAuthConsentPage', () => {
     ).toHaveLength(1)
   })
 
+  it('shows sign-in-again when the access token is missing on first load and keeps the transaction id', async () => {
+    const consentPayload = {
+      txId: 'tx-null-token',
+      clientId: 'client-chatgpt',
+      clientName: 'ChatGPT',
+      redirectHost: 'chatgpt.com',
+      scopes: ['pixels:read'],
+      resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+      expiresAtMs: Date.now() + 600_000,
+    }
+
+    wallet.getAccessToken.mockResolvedValue(null)
+    wallet.reauthenticate.mockImplementation(async () => {
+      wallet.user = { ...wallet.user, id: 'did:privy:creator-2' }
+      wallet.getAccessToken.mockResolvedValue('privy-session-jwt')
+    })
+
+    const view = render(
+      <OAuthConsentPage key={`${consentPayload.txId}:${wallet.user.id}`} txId={consentPayload.txId} />,
+    )
+
+    await waitFor(() => expect(screen.getByText(OAUTH_CONSENT_SESSION_RETRY)).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify(consentPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
+    await waitFor(() => expect(wallet.reauthenticate).toHaveBeenCalledOnce())
+
+    view.rerender(
+      <OAuthConsentPage key={`${consentPayload.txId}:${wallet.user.id}`} txId={consentPayload.txId} />,
+    )
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+
+    const contextCall = fetchMock.mock.calls.find(
+      (call) => typeof call[0] === 'string' && call[0].includes('/api/oauth-consent-context'),
+    )
+    expect(contextCall?.[0]).toContain('tx=tx-null-token')
+  })
+
   it('shows sign-in-again for a 401 consent-context response and keeps the transaction id', async () => {
     fetchMock
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }))
@@ -629,6 +672,41 @@ describe('OAuthConsentPage', () => {
 
     await waitFor(() => expect(screen.getByText(OAUTH_CONSENT_DEAD_TX)).toBeTruthy())
     expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
+  })
+
+  it('surfaces revoke errors when access token lookup fails and clears revoking state', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          grants: [
+            {
+              grantId: 'grant-claude',
+              clientId: 'client-claude',
+              clientName: 'Claude',
+              scopes: ['pixels:read'],
+              createdAtMs: Date.now(),
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    )
+
+    wallet.getAccessToken
+      .mockResolvedValueOnce('privy-session-jwt')
+      .mockRejectedValueOnce(new Error('token lookup failed'))
+
+    render(<OAuthConsentPage txId="" />)
+    await waitFor(() => expect(screen.getByText('Claude')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+
+    await waitFor(() =>
+      expect(
+        screen.getByText('Your session has expired. Sign in again before revoking access.'),
+      ).toBeTruthy(),
+    )
+    expect(screen.getByRole('button', { name: 'Revoke' })).not.toBeDisabled()
+    expect(screen.getByText('Claude')).toBeTruthy()
   })
 
   it('allows revoking an individual connected AI application', async () => {

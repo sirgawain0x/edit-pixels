@@ -97,6 +97,8 @@ export function useOAuthConsentSession(args: {
       } else {
         setError(outcome.userError)
       }
+    } catch {
+      setError('Your session has expired. Sign in again before revoking access.')
     } finally {
       setRevokingId(null)
     }

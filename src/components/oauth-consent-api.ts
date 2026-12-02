@@ -25,7 +25,7 @@ export interface ConnectedAppGrant {
 
 const GRANTS_LOAD_ERROR =
   'Unable to load connected AI applications. Sign out and try again, or refresh the page.'
-const SESSION_EXPIRED_ERROR = 'Your session has expired. Sign out and sign in again to continue.'
+const REVOKE_SESSION_ERROR = 'Your session has expired. Sign in again before revoking access.'
 
 export type Decision = 'approve' | 'deny'
 
@@ -66,13 +66,23 @@ export async function fetchInitialOAuthState(
   grantsError: string | null
   error: string | null
 }> {
-  const token = await getAccessToken()
+  let token: string | null
+  try {
+    token = await getAccessToken()
+  } catch {
+    return {
+      context: null,
+      grants: [],
+      grantsError: null,
+      error: OAUTH_CONSENT_SESSION_RETRY,
+    }
+  }
   if (!token) {
     return {
       context: null,
       grants: [],
       grantsError: null,
-      error: SESSION_EXPIRED_ERROR,
+      error: OAUTH_CONSENT_SESSION_RETRY,
     }
   }
 
@@ -178,9 +188,14 @@ export async function revokeOAuthConnectionGrant(
   grantId: string,
   getAccessToken: () => Promise<string | null>,
 ): Promise<{ ok: true } | { ok: false; userError: string }> {
-  const token = await getAccessToken()
+  let token: string | null
+  try {
+    token = await getAccessToken()
+  } catch {
+    return { ok: false, userError: REVOKE_SESSION_ERROR }
+  }
   if (!token) {
-    return { ok: false, userError: 'Your session has expired. Sign in again before revoking access.' }
+    return { ok: false, userError: REVOKE_SESSION_ERROR }
   }
   try {
     const res = await fetch(`/api/oauth-connections?grantId=${encodeURIComponent(grantId)}`, {
