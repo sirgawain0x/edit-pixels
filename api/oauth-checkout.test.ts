@@ -2,9 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 const services = vi.hoisted(() => ({
   forward: vi.fn(),
-  verifyReceipt: vi.fn(),
+  verifyUsdc: vi.fn(),
   claim: vi.fn(),
-  verifySignature: vi.fn(),
 }))
 vi.mock('./_oauth-privy.js', () => ({
   OAUTH_NO_STORE_HEADERS: { 'Cache-Control': 'no-store' },
@@ -16,19 +15,11 @@ vi.mock('./_oauth-privy.js', () => ({
   forwardOAuthServerRequest: services.forward,
 }))
 vi.mock('./_rate-limit.js', () => ({ checkPixelsRateLimits: async () => null }))
-vi.mock('./_metoken-curve-quote.js', () => ({
-  isQuoteSigningConfigured: () => true,
-  verifyQuoteSignature: services.verifySignature,
-  quoteCrtvaiForUsdc6: async () => ({
-    minCrtvaiWei: 100n,
-    signature: 'signed',
-    slippageBps: 100,
-    expiresAtMs: Date.now() + 75_000,
-  }),
-}))
 vi.mock('./director-billing.js', () => ({
   getDirectorTreasury: () => `0x${'c'.repeat(40)}`,
-  verifyDirectorPayment: services.verifyReceipt,
+}))
+vi.mock('./_pixels-usdc-payment.js', () => ({
+  verifyBaseUsdcPayment: services.verifyUsdc,
 }))
 vi.mock('./_payment-ledger.js', () => ({
   isPaymentLedgerReady: () => true,
@@ -41,8 +32,9 @@ vi.mock('./_pixels-payment-payer.js', () => ({
 import { POST } from './oauth-checkout.js'
 
 const quoteId = 'd'.repeat(64)
-const signer = `0x${'a'.repeat(40)}`
-const txHash = `0x${'b'.repeat(64)}`
+const signer = `0x${'a'.repeat(40)}` as const
+const treasury = `0x${'c'.repeat(40)}` as const
+const txHash = `0x${'b'.repeat(64)}` as const
 
 function checkout(payment?: Record<string, unknown>) {
   return POST(
@@ -58,12 +50,6 @@ function payment() {
     txHash,
     signer,
     payer: signer,
-    proof: {
-      signature: 'signed',
-      minCrtvaiWei: '100',
-      expiresAtMs: Date.now() + 70_000,
-      slippageBps: 100,
-    },
   }
 }
 
@@ -84,18 +70,23 @@ beforeEach(() => {
           },
     ),
   )
-  services.verifyReceipt.mockResolvedValue({ ok: true, logIndex: 3, blockTimestampMs: Date.now() })
+  services.verifyUsdc.mockResolvedValue({
+    ok: true,
+    amountUsdc6: 2_000_000n,
+    logIndex: 3,
+    blockTimestampMs: Date.now(),
+  })
   services.claim.mockResolvedValue({ ok: true })
-  services.verifySignature.mockReturnValue(true)
 })
 
-describe('MCP CRTVAI checkout', () => {
-  it('prices the owner’s MCP quote without applying a payment', async () => {
+describe('MCP USDC checkout', () => {
+  it('prices the owner’s MCP quote in USDC without applying a payment', async () => {
     const result = await checkout()
     expect(await result.json()).toMatchObject({
       status: 'payment_required',
+      asset: 'USDC',
       quotedUsdc6: 2_000_000,
-      proof: { minCrtvaiWei: '100' },
+      treasury,
     })
     expect(services.forward.mock.calls[0]?.[2].body).toEqual({ privyUserId: 'did:privy:buyer' })
     expect(services.claim).not.toHaveBeenCalled()
@@ -115,30 +106,31 @@ describe('MCP CRTVAI checkout', () => {
     expect(services.claim).not.toHaveBeenCalled()
   })
 
-  it('claims a verified transfer for this quote before applying it to MCP', async () => {
+  it('claims a verified USDC transfer for this quote before applying it to MCP', async () => {
     expect((await checkout(payment())).status).toBe(200)
-    expect(services.verifyReceipt).toHaveBeenCalledWith({
+    expect(services.verifyUsdc).toHaveBeenCalledWith({
       txHash,
-      from: signer,
+      payer: signer,
       verifiedSignerAddress: signer,
-      minAmountWei: 100n,
-      includeMinedAt: true,
+      treasuryAddress: treasury,
+      minAmountUsdc6: 2_000_000n,
     })
     expect(services.claim).toHaveBeenCalledWith(txHash, 3, {
       wallet: 'did:privy:buyer',
-      purpose: `mcp-compute:${quoteId}`,
+      purpose: `mcp-compute-usdc:${quoteId}`,
     })
-    expect(services.forward.mock.calls[1]?.[2].body).toEqual({
-      privyUserId: 'did:privy:buyer',
-      paymentId: `${txHash}:3`,
+    expect(services.forward).toHaveBeenNthCalledWith(2, {}, `/oauth/internal/checkout/${quoteId}`, {
+      method: 'POST',
+      body: { privyUserId: 'did:privy:buyer', paymentId: `${txHash}:3` },
     })
   })
 
-  it('rejects an older transfer before claiming or applying it', async () => {
-    services.verifyReceipt.mockResolvedValue({
+  it('rejects a transfer mined before the quote was created', async () => {
+    services.verifyUsdc.mockResolvedValue({
       ok: true,
+      amountUsdc6: 2_000_000n,
       logIndex: 3,
-      blockTimestampMs: Date.now() - 80_000,
+      blockTimestampMs: Date.now() - 60_000,
     })
     expect((await checkout(payment())).status).toBe(402)
     expect(services.claim).not.toHaveBeenCalled()
