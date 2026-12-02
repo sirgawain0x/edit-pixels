@@ -4,16 +4,18 @@ All notable changes to Creative Pixels. Weekly CalVer: `YYYY.MM.DD` = the Monday
 
 <!-- Entries below are generated via the `changelog` skill. Newest first. -->
 
-## [Current] — week of 2026-11-24
+## [Current] — week of 2026-11-30
 
-Edit transcript words with synced captions, rerun transcription without losing fixes, and approve agent device sign-ins on the web — plus exports start reliably even when content credentials load slowly, transitions on short clips keep a valid length, exports finish instead of stalling on missing media, centered transitions stay when you drop them on a cut, Director packs show minutes per top-up, export progress shows elapsed time (including sub-second runs), Precision transcription authenticates with your wallet session, exports and playback show images and play music instead of going blank or silent, background workers ignore blob-registry sync so previews and exports keep working, past briefs load only when you're signed in, Flow checkout states are clearer, and Director automation uses your signed-in wallet.
+Approve or deny AI apps connecting to your Pixels account on a dedicated consent screen, fix transcript words with synced captions, rerun transcription without losing fixes, and approve agent device sign-ins on the web — plus OAuth consent keeps your connection request when you sign in again after a session timeout, exports start reliably even when content credentials load slowly, transitions on short clips keep a valid length, exports finish instead of stalling on missing media, centered transitions stay when you drop them on a cut, Director packs show minutes per top-up, export progress shows elapsed time (including sub-second runs), Precision transcription authenticates with your wallet session, exports and playback show images and play music instead of going blank or silent, background workers ignore blob-registry sync so previews and exports keep working, past briefs load only when you're signed in, Flow checkout states are clearer, and Director automation uses your signed-in wallet.
 
 ### Added
+- Approve or deny when an AI app connects to your Pixels account — a clear consent screen shows who is asking, where it redirects, and which permissions it needs
 - Fix transcript typos word by word — corrections update linked captions and stay saved when you transcribe again
 - Transcribe again reruns speech recognition on a clip without wiping your word fixes
 - Approve or deny CLI and agent device sign-in codes on the /authorize page while you're signed in
 
 ### Fixed
+- OAuth consent sign-in no longer tells you to restart from your AI app when only your Pixels session expired — sign in again and finish the same connection request
 - Exports no longer get stuck starting up when content credentials are slow to load
 - Transitions dropped near short clips no longer get an invalid length
 - Exports no longer hang retrying missing or unavailable media

@@ -34,6 +34,31 @@ const GRANTS_LOAD_ERROR =
   'Unable to load connected AI applications. Sign out and try again, or refresh the page.'
 const SESSION_EXPIRED_ERROR = 'Your session has expired. Sign out and sign in again to continue.'
 
+export const OAUTH_CONSENT_SESSION_RETRY =
+  'Your session expired. Sign in again to continue this authorization request.'
+export const OAUTH_CONSENT_DEAD_TX =
+  'This authorization request has expired or was already used. Restart connecting from your AI app.'
+
+function isDeadOAuthTxStatus(status: number): boolean {
+  return status === 404 || status === 410
+}
+
+export function mapConsentContextError(status: number): string {
+  if (status === 401) return OAUTH_CONSENT_SESSION_RETRY
+  if (isDeadOAuthTxStatus(status)) return OAUTH_CONSENT_DEAD_TX
+  return 'Unable to load authorization request details.'
+}
+
+export function mapConsentDecisionError(status: number): string {
+  if (status === 401) return OAUTH_CONSENT_SESSION_RETRY
+  if (isDeadOAuthTxStatus(status)) return OAUTH_CONSENT_DEAD_TX
+  return 'Unable to complete authorization. Restart the connection flow from your AI app.'
+}
+
+export function isOAuthConsentSessionRetryError(error: string | null): boolean {
+  return error === OAUTH_CONSENT_SESSION_RETRY
+}
+
 async function fetchConsentContext(
   txId: string,
   token: string,
@@ -44,11 +69,7 @@ async function fetchConsentContext(
     referrerPolicy: 'no-referrer',
   })
   if (res.ok) return { context: (await res.json()) as OAuthConsentContext, error: null }
-  const error =
-    res.status === 404
-      ? 'This authorization request has expired or was already used. Restart connecting from your AI app.'
-      : 'Unable to load authorization request details.'
-  return { context: null, error }
+  return { context: null, error: mapConsentContextError(res.status) }
 }
 
 async function fetchConnectedGrants(
@@ -247,6 +268,17 @@ function SignInPrompt({ onConnect }: { onConnect: () => void }) {
   )
 }
 
+function SessionRetryPrompt({ onReconnect }: { onReconnect: () => void }) {
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+      <p className="text-sm text-muted-foreground">
+        Your connection request is still open. Sign in again to review and approve access.
+      </p>
+      <Button onClick={onReconnect}>Sign in again</Button>
+    </section>
+  )
+}
+
 function consentSessionStillMatches(
   submitEpoch: number,
   submitAccountKey: string | undefined,
@@ -277,9 +309,7 @@ async function postConsentDecision(
     referrerPolicy: 'no-referrer',
   })
   if (!res.ok) {
-    return {
-      error: 'Unable to complete authorization. Restart the connection flow from your AI app.',
-    }
+    return { error: mapConsentDecisionError(res.status) }
   }
   return (await res.json()) as { redirectUrl?: string }
 }
@@ -299,7 +329,7 @@ async function executeConsentDecisionSubmit(args: {
 }): Promise<{ accepted: boolean; userError: string | null }> {
   const token = await args.getAccessToken()
   if (!token) {
-    return { accepted: false, userError: 'Your session has expired. Sign in again before retrying.' }
+    return { accepted: false, userError: OAUTH_CONSENT_SESSION_RETRY }
   }
   const result = await postConsentDecision(token, args.txId, args.decision)
   if (result.error) return { accepted: false, userError: result.error }
@@ -481,6 +511,9 @@ export function OAuthConsentPage({
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
+          ) : null}
+          {isOAuthConsentSessionRetryError(error) ? (
+            <SessionRetryPrompt onReconnect={connect} />
           ) : null}
           <ConnectedAppsCard
             grants={grants}

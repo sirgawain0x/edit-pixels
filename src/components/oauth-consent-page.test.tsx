@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { OAuthConsentPage } from './oauth-consent-page'
+import {
+  OAUTH_CONSENT_DEAD_TX,
+  OAUTH_CONSENT_SESSION_RETRY,
+  OAuthConsentPage,
+} from './oauth-consent-page'
 
 const wallet = vi.hoisted(() => ({
   configured: true,
@@ -482,6 +486,98 @@ describe('OAuthConsentPage', () => {
         (call) => typeof call[0] === 'string' && call[0].includes('/api/oauth-consent-decision'),
       ),
     ).toHaveLength(1)
+  })
+
+  it('shows sign-in-again for a 401 consent-context response and keeps the transaction id', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+
+    render(<OAuthConsentPage txId="tx-keep-401" />)
+
+    await waitFor(() => expect(screen.getByText(OAUTH_CONSENT_SESSION_RETRY)).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy()
+    expect(screen.queryByText(OAUTH_CONSENT_DEAD_TX)).toBeNull()
+
+    const contextCall = fetchMock.mock.calls.find(
+      (call) => typeof call[0] === 'string' && call[0].includes('/api/oauth-consent-context'),
+    )
+    expect(contextCall?.[0]).toContain('tx=tx-keep-401')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
+    expect(wallet.connect).toHaveBeenCalledOnce()
+  })
+
+  it('shows restart-from-AI-app for expired consent transactions (404 and 410)', async () => {
+    for (const status of [404, 410] as const) {
+      fetchMock.mockReset()
+      fetchMock
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'gone' }), { status }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+
+      const { unmount } = render(<OAuthConsentPage txId={`tx-dead-${status}`} />)
+
+      await waitFor(() => expect(screen.getByText(OAUTH_CONSENT_DEAD_TX)).toBeTruthy())
+      expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
+      unmount()
+    }
+  })
+
+  it('shows sign-in-again for a 401 consent-decision response while keeping the connection card', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-123',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }))
+
+    render(<OAuthConsentPage txId="tx-123" />)
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve access' }))
+
+    await waitFor(() => expect(screen.getByText(OAUTH_CONSENT_SESSION_RETRY)).toBeTruthy())
+    expect(screen.getByText('Connect ChatGPT')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy()
+    expect(screen.queryByText(OAUTH_CONSENT_DEAD_TX)).toBeNull()
+  })
+
+  it('shows restart-from-AI-app when approving a dead transaction (404)', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-123',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'gone' }), { status: 404 }))
+
+    render(<OAuthConsentPage txId="tx-123" />)
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Approve access' }))
+
+    await waitFor(() => expect(screen.getByText(OAUTH_CONSENT_DEAD_TX)).toBeTruthy())
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
   })
 
   it('allows revoking an individual connected AI application', async () => {
