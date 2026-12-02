@@ -410,7 +410,8 @@ async function toolRenderProject(serviceUrl, args) {
     contentType,
     contentDisposition,
   })
-  const finalPath = `${outPath}.${ext}`
+  const finalPath =
+    path.extname(outPath).toLowerCase() === `.${ext.toLowerCase()}` ? outPath : `${outPath}.${ext}`
   fs.writeFileSync(finalPath, buffer)
   return textResult({
     ok: true,
