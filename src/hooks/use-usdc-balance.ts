@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { Chain } from 'viem'
 import { createPublicClient, formatUnits, http, parseAbi } from 'viem'
-import { ALCHEMY_API_KEY } from '@/config/alchemy'
+import { getChainReadRpcUrl } from '@/config/alchemy'
 import { USDC_ADDRESS_BY_CHAIN_ID } from '@/config/chains'
 
 const ERC20_BALANCE_ABI = parseAbi(['function balanceOf(address account) view returns (uint256)'])
@@ -9,12 +9,7 @@ const ERC20_BALANCE_ABI = parseAbi(['function balanceOf(address account) view re
 const USDC_DECIMALS = 6
 
 function getRpcUrl(chain: Chain): string | undefined {
-  const alchemyHttp = chain.rpcUrls?.alchemy?.http?.[0]
-  const defaultHttp = chain.rpcUrls?.default?.http?.[0]
-  if (alchemyHttp && ALCHEMY_API_KEY) {
-    return `${alchemyHttp}/${ALCHEMY_API_KEY}`
-  }
-  return defaultHttp
+  return getChainReadRpcUrl(chain.id, chain.rpcUrls?.default?.http?.[0])
 }
 
 async function fetchUsdcBalance(chain: Chain, address: `0x${string}`): Promise<string> {
