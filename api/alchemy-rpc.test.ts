@@ -80,7 +80,8 @@ describe('POST /api/alchemy-rpc', () => {
     expect(res.status).toBe(200)
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('https://api.g.alchemy.com/v2/server-secret-key')
+    expect(url).toBe('https://api.g.alchemy.com/v2')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer server-secret-key')
     const forwarded = JSON.parse(String(init.body))
     expect(forwarded.params[0].capabilities.paymasterService).toEqual({
       policyId: 'server-policy-id',

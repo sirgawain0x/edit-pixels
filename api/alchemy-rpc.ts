@@ -167,10 +167,14 @@ function parseRpcBody(raw: unknown): JsonRpcBody | null {
   }
 }
 
-async function forwardJsonRpc(url: string, body: JsonRpcBody): Promise<Response> {
+async function forwardJsonRpc(
+  url: string,
+  body: JsonRpcBody,
+  extraHeaders?: Record<string, string>,
+): Promise<Response> {
   return fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...extraHeaders },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   })
@@ -185,6 +189,13 @@ async function proxyUpstreamResponse(upstream: Response): Promise<Response> {
       ...NO_STORE_HEADERS,
     },
   })
+}
+
+function buildWalletUpstreamHeaders(request: Request, apiKey: string): Record<string, string> {
+  const sdkVersion = request.headers.get('alchemy-aa-sdk-version')?.trim()
+  return sdkVersion
+    ? { Authorization: `Bearer ${apiKey}`, 'Alchemy-AA-Sdk-Version': sdkVersion }
+    : { Authorization: `Bearer ${apiKey}` }
 }
 
 async function handleWalletProxy(request: Request, body: JsonRpcBody): Promise<Response> {
@@ -202,7 +213,11 @@ async function handleWalletProxy(request: Request, body: JsonRpcBody): Promise<R
   if (!apiKey) return jsonError('Alchemy RPC is not configured', 503)
 
   const patched = applyServerPaymasterPolicy(body)
-  const upstream = await forwardJsonRpc(`https://api.g.alchemy.com/v2/${apiKey}`, patched)
+  const upstream = await forwardJsonRpc(
+    'https://api.g.alchemy.com/v2',
+    patched,
+    buildWalletUpstreamHeaders(request, apiKey),
+  )
   return proxyUpstreamResponse(upstream)
 }
 
