@@ -11,7 +11,8 @@ const wallet = vi.hoisted(() => ({
   ready: true,
   authenticated: true,
   connect: vi.fn(),
-  disconnect: vi.fn(),
+  disconnect: vi.fn().mockResolvedValue(undefined),
+  reauthenticate: vi.fn().mockResolvedValue(undefined),
   user: { id: 'did:privy:creator-1', email: { address: 'creator@example.com' } },
   getAccessToken: vi.fn(),
 }))
@@ -26,6 +27,10 @@ beforeEach(() => {
   wallet.configured = true
   wallet.ready = true
   wallet.authenticated = true
+  wallet.user = { id: 'did:privy:creator-1', email: { address: 'creator@example.com' } }
+  wallet.connect = vi.fn()
+  wallet.disconnect = vi.fn().mockResolvedValue(undefined)
+  wallet.reauthenticate = vi.fn().mockResolvedValue(undefined)
   wallet.getAccessToken.mockResolvedValue('privy-session-jwt')
   vi.stubGlobal('fetch', fetchMock)
 })
@@ -505,7 +510,53 @@ describe('OAuthConsentPage', () => {
     expect(contextCall?.[0]).toContain('tx=tx-keep-401')
 
     fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
-    expect(wallet.connect).toHaveBeenCalledOnce()
+    await waitFor(() => expect(wallet.reauthenticate).toHaveBeenCalledOnce())
+    expect(wallet.connect).not.toHaveBeenCalled()
+    expect(wallet.disconnect).not.toHaveBeenCalled()
+  })
+
+  it('re-authenticates after 401 and reloads consent context for the same tx under a new identity', async () => {
+    const consentPayload = {
+      txId: 'tx-keep-401',
+      clientId: 'client-chatgpt',
+      clientName: 'ChatGPT',
+      redirectHost: 'chatgpt.com',
+      scopes: ['pixels:read'],
+      resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+      expiresAtMs: Date.now() + 600_000,
+    }
+
+    wallet.reauthenticate.mockImplementation(async () => {
+      wallet.user = { ...wallet.user, id: 'did:privy:creator-2' }
+    })
+
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+
+    const view = render(
+      <OAuthConsentPage key={`${consentPayload.txId}:${wallet.user.id}`} txId={consentPayload.txId} />,
+    )
+    await waitFor(() => expect(screen.getByText(OAUTH_CONSENT_SESSION_RETRY)).toBeTruthy())
+
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify(consentPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
+    await waitFor(() => expect(wallet.reauthenticate).toHaveBeenCalledOnce())
+
+    view.rerender(
+      <OAuthConsentPage key={`${consentPayload.txId}:${wallet.user.id}`} txId={consentPayload.txId} />,
+    )
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+
+    const contextCalls = fetchMock.mock.calls.filter(
+      (call) => typeof call[0] === 'string' && call[0].includes('/api/oauth-consent-context'),
+    )
+    expect(contextCalls).toHaveLength(2)
+    expect(contextCalls.every((call) => String(call[0]).includes('tx-keep-401'))).toBe(true)
+    expect(screen.queryByText(OAUTH_CONSENT_SESSION_RETRY)).toBeNull()
   })
 
   it('shows restart-from-AI-app for expired consent transactions (404 and 410)', async () => {
