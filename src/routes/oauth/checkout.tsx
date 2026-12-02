@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { formatUnits } from 'viem'
+import { encodeFunctionData, parseAbi, parseUnits, type Address, type Hex } from 'viem'
+import { base } from 'viem/chains'
 import { PixelsLogo } from '@/components/brand/pixels-logo'
 import { Button } from '@/components/ui/button'
-import { CRTVAI_DECIMALS } from '@/config/metoken'
+import { USDC_BASE_ADDRESS, USDC_DECIMALS } from '@/config/metoken'
 import { useWalletContext } from '@/context/wallet-context'
-import { useCrtvaiBalance } from '@/hooks/use-crtvai-balance'
-import { useSmartWalletOps } from '@/hooks/use-smart-wallet-ops'
-import { buildCrtvaiTransferOp } from '@/shared/web3/build-metoken-payment-op'
+import { useSmartWalletOps, type SmartWalletOp } from '@/hooks/use-smart-wallet-ops'
+import { useUsdcBalance } from '@/hooks/use-usdc-balance'
 
 export const Route = createFileRoute('/oauth/checkout')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -17,13 +17,11 @@ export const Route = createFileRoute('/oauth/checkout')({
   component: CheckoutRoute,
 })
 
+const ERC20_TRANSFER_ABI = parseAbi([
+  'function transfer(address to, uint256 amount) returns (bool)',
+])
+
 type CheckoutTool = 'generate_video_clip' | 'direct_music_video'
-interface PriceProof {
-  signature: string
-  minCrtvaiWei: string
-  expiresAtMs: number
-  slippageBps: number
-}
 
 type CheckoutResult =
   | {
@@ -33,18 +31,17 @@ type CheckoutResult =
     }
   | {
       status: 'payment_required'
+      asset: 'USDC'
       tool: CheckoutTool
       expiresAtMs: number
       quotedUsdc6: number
       treasury: `0x${string}`
-      proof: PriceProof
     }
 
 interface PendingPayment {
   txHash: string
   signer: string
   payer: string
-  proof: PriceProof
 }
 
 const checkoutErrors: Record<string, string> = {
@@ -61,6 +58,26 @@ const checkoutErrors: Record<string, string> = {
 
 type PaymentWallet = Pick<PendingPayment, 'signer' | 'payer'>
 type CheckoutPrice = Extract<CheckoutResult, { status: 'payment_required' }>
+
+function buildUsdcTransferOp(amountUsdc6: bigint, recipient: Address): SmartWalletOp {
+  if (amountUsdc6 <= 0n) {
+    throw new Error('USDC payment amount must be positive')
+  }
+  const data = encodeFunctionData({
+    abi: ERC20_TRANSFER_ABI,
+    functionName: 'transfer',
+    args: [recipient, amountUsdc6],
+  }) as Hex
+  return {
+    target: USDC_BASE_ADDRESS,
+    data,
+    value: 0n,
+  }
+}
+
+function formatUsdc6(usdc6: number): string {
+  return `$${(usdc6 / 1_000_000).toFixed(2)} USDC`
+}
 
 function checkoutErrorMessage(status: number, code?: string): string {
   if (status === 401) return 'Your session expired. Sign in again to continue.'
@@ -114,22 +131,45 @@ function errorText(failure: unknown): string {
   return failure instanceof Error ? failure.message : 'Checkout failed. Try again.'
 }
 
-async function recheckPrice(
+function parseUsdcBalanceToUsdc6(balance: string | null): bigint | null {
+  if (balance === null) return null
+  try {
+    return parseUnits(balance, USDC_DECIMALS)
+  } catch {
+    return null
+  }
+}
+
+function priceDetailsChanged(displayed: CheckoutPrice, latest: CheckoutPrice): boolean {
+  return (
+    latest.quotedUsdc6 !== displayed.quotedUsdc6 ||
+    latest.treasury.toLowerCase() !== displayed.treasury.toLowerCase()
+  )
+}
+
+async function resolvePayablePrice(
   displayed: CheckoutPrice,
   refresh: () => Promise<CheckoutResult>,
+  onPriceChange: (latest: CheckoutPrice) => void,
 ): Promise<CheckoutResult> {
   const latest = await refresh()
   if (latest.status === 'funded') return latest
-  if (displayed.expiresAtMs <= Date.now() || displayed.treasury !== latest.treasury) return latest
-  return displayed
+  if (priceDetailsChanged(displayed, latest)) {
+    onPriceChange(latest)
+    throw new Error(
+      'Checkout details changed. Review the updated amount and click Pay with USDC again.',
+    )
+  }
+  return latest
 }
 
 function useCheckout(quoteId: string, userId: string) {
   const { account, signerAddress, getAccessToken } = useWalletContext()
   const { sendOps, ready } = useSmartWalletOps()
-  const { balance } = useCrtvaiBalance(account)
+  const { balance: usdcBalanceStr } = useUsdcBalance(base, account)
+  const balanceUsdc6 = parseUsdcBalanceToUsdc6(usdcBalanceStr)
   const wallet = linkedWallet(account, signerAddress)
-  const storageKey = `pixels:mcp-checkout:${userId}:${quoteId}`
+  const storageKey = `pixels:mcp-checkout-usdc:${userId}:${quoteId}`
   const [pending, setPending] = useState(() => readPendingPayment(storageKey))
   const [result, setResult] = useState<CheckoutResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -155,8 +195,9 @@ function useCheckout(quoteId: string, userId: string) {
 
   async function confirmPayment(payment: PendingPayment) {
     const next = await requestCheckout(quoteId, getAccessToken, { payment })
-    if (next.status !== 'funded')
+    if (next.status !== 'funded') {
       throw new Error('The transfer has not been applied. Retry verification.')
+    }
     clearPendingPayment(storageKey)
     setPending(null)
     setResult(next)
@@ -166,9 +207,9 @@ function useCheckout(quoteId: string, userId: string) {
     // Make sure retry storage is available before asking the wallet to transfer funds.
     localStorage.setItem(storageKey, 'null')
     const { txHash } = await sendOps([
-      buildCrtvaiTransferOp(BigInt(reviewedPrice.proof.minCrtvaiWei), reviewedPrice.treasury),
+      buildUsdcTransferOp(BigInt(reviewedPrice.quotedUsdc6), reviewedPrice.treasury),
     ])
-    const payment = { ...paymentWallet, txHash, proof: reviewedPrice.proof }
+    const payment = { ...paymentWallet, txHash }
     setPending(payment)
     localStorage.setItem(storageKey, JSON.stringify(payment))
     await confirmPayment(payment)
@@ -176,12 +217,9 @@ function useCheckout(quoteId: string, userId: string) {
 
   async function payReviewedPrice() {
     if (!price || !wallet) return
-    const reviewed = await recheckPrice(price, fetchPrice)
-    if (reviewed !== price) {
-      setResult(reviewed)
-      return
-    }
-    await transfer(wallet, price)
+    const next = await resolvePayablePrice(price, fetchPrice, setResult)
+    setResult(next)
+    if (next.status === 'payment_required') await transfer(wallet, next)
   }
 
   async function pay() {
@@ -197,7 +235,7 @@ function useCheckout(quoteId: string, userId: string) {
     busy,
     error,
     price,
-    balance,
+    balanceUsdc6,
     canSend: Boolean(wallet && ready),
     pay: () => run(pay),
     verify: (payment: PendingPayment) => run(() => confirmPayment(payment)),
@@ -211,12 +249,8 @@ function QuoteSummary({ price }: { price: CheckoutPrice }) {
       <p>
         {price.tool === 'generate_video_clip' ? 'HD video clip' : 'Creative Director music video'}
       </p>
-      <p className="break-all font-medium">
-        {formatUnits(BigInt(price.proof.minCrtvaiWei), CRTVAI_DECIMALS)} CRTVAI
-      </p>
-      <p className="text-sm text-muted-foreground">
-        Compute estimate ${(price.quotedUsdc6 / 1_000_000).toFixed(2)}
-      </p>
+      <p className="break-all font-medium">{formatUsdc6(price.quotedUsdc6)}</p>
+      <p className="text-sm text-muted-foreground">Settles in USDC on Base</p>
     </div>
   )
 }
@@ -238,20 +272,20 @@ function CheckoutFeedback({ error, busy }: { error: string | null; busy: boolean
   )
 }
 
-function canAffordPrice(price: CheckoutPrice | null, balance: bigint | null): boolean {
-  if (!price || balance === null) return true
-  return balance >= BigInt(price.proof.minCrtvaiWei)
+function canAffordPrice(price: CheckoutPrice | null, balanceUsdc6: bigint | null): boolean {
+  if (!price || balanceUsdc6 === null) return true
+  return balanceUsdc6 >= BigInt(price.quotedUsdc6)
 }
 
 function PayButton({ checkout }: { checkout: ReturnType<typeof useCheckout> }) {
-  const { busy, canSend, price, balance } = checkout
+  const { busy, canSend, price, balanceUsdc6 } = checkout
   if (!price) return null
-  if (!canAffordPrice(price, balance)) {
-    return <p className="text-sm text-muted-foreground">Your wallet has insufficient CRTVAI.</p>
+  if (!canAffordPrice(price, balanceUsdc6)) {
+    return <p className="text-sm text-muted-foreground">Your wallet has insufficient USDC.</p>
   }
   return (
     <Button disabled={busy || !canSend} onClick={() => void checkout.pay()}>
-      Pay with CRTVAI
+      Pay with USDC
     </Button>
   )
 }
