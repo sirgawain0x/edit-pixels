@@ -103,6 +103,96 @@ describe('OAuthConsentPage', () => {
     expect(onNavigate.mock.calls[0]?.[0]).not.toContain('privy-session-jwt')
   })
 
+  it('shows an error when the connected applications list fails to load', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'upstream' }), { status: 503 }))
+
+    render(<OAuthConsentPage txId="" />)
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Unable to load connected AI applications. Sign out and try again, or refresh the page.',
+        ),
+      ).toBeTruthy(),
+    )
+    expect(screen.queryByText('No connected AI applications yet.')).toBeNull()
+  })
+
+  it('clears connected applications when the signed-in account changes', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            grants: [
+              {
+                grantId: 'grant-a',
+                clientId: 'client-a',
+                clientName: 'App A',
+                scopes: ['pixels:read'],
+                createdAtMs: Date.now(),
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            grants: [
+              {
+                grantId: 'grant-b',
+                clientId: 'client-b',
+                clientName: 'App B',
+                scopes: ['pixels:generate'],
+                createdAtMs: Date.now(),
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+
+    const view = render(<OAuthConsentPage txId="" />)
+    await waitFor(() => expect(screen.getByText('App A')).toBeTruthy())
+
+    wallet.user = { ...wallet.user, id: 'did:privy:creator-2' }
+    view.rerender(<OAuthConsentPage txId="" />)
+
+    await waitFor(() => expect(screen.getByText('App B')).toBeTruthy())
+    expect(screen.queryByText('App A')).toBeNull()
+  })
+
+  it('surfaces revoke errors when the DELETE request fails', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            grants: [
+              {
+                grantId: 'grant-claude',
+                clientId: 'client-claude',
+                clientName: 'Claude',
+                scopes: ['pixels:read'],
+                createdAtMs: Date.now(),
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'fail' }), { status: 500 }))
+
+    render(<OAuthConsentPage txId="" />)
+    await waitFor(() => expect(screen.getByText('Claude')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+
+    await waitFor(() =>
+      expect(screen.getByText('Unable to revoke application access.')).toBeTruthy(),
+    )
+    expect(screen.getByText('Claude')).toBeTruthy()
+  })
+
   it('allows revoking an individual connected AI application', async () => {
     fetchMock
       .mockResolvedValueOnce(

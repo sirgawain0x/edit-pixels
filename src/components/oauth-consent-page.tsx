@@ -30,6 +30,10 @@ const SCOPE_DESCRIPTIONS: Record<string, string> = {
 
 type Decision = 'approve' | 'deny'
 
+const GRANTS_LOAD_ERROR =
+  'Unable to load connected AI applications. Sign out and try again, or refresh the page.'
+const SESSION_EXPIRED_ERROR = 'Your session has expired. Sign out and sign in again to continue.'
+
 async function fetchConsentContext(
   txId: string,
   token: string,
@@ -49,15 +53,56 @@ async function fetchConsentContext(
   return { context: null, error }
 }
 
-async function fetchConnectedGrants(token: string): Promise<ConnectedAppGrant[]> {
+async function fetchConnectedGrants(
+  token: string,
+): Promise<{ grants: ConnectedAppGrant[]; error: string | null }> {
   const res = await fetch('/api/oauth-connections', {
     headers: { Authorization: `Bearer ${token}` },
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
   })
-  if (!res.ok) return []
+  if (!res.ok) {
+    return { grants: [], error: GRANTS_LOAD_ERROR }
+  }
   const data = (await res.json()) as { grants?: ConnectedAppGrant[] }
-  return (data.grants ?? []).filter((g) => !g.revokedAtMs)
+  return { grants: (data.grants ?? []).filter((g) => !g.revokedAtMs), error: null }
+}
+
+async function loadConsentForTx(
+  txId: string,
+  token: string,
+): Promise<{ context: OAuthConsentContext | null; error: string | null }> {
+  if (!txId) return { context: null, error: null }
+  return fetchConsentContext(txId, token)
+}
+
+async function runAuthenticatedConsentLoad(options: {
+  txId: string
+  getAccessToken: () => Promise<string | null>
+  isCancelled: () => boolean
+  onSessionExpired: () => void
+  onConsentLoaded: (result: { context: OAuthConsentContext | null; error: string | null }) => void
+  onGrantsLoaded: (result: { grants: ConnectedAppGrant[]; error: string | null }) => void
+  onLoadFailed: () => void
+}): Promise<void> {
+  try {
+    const token = await options.getAccessToken()
+    if (options.isCancelled()) return
+    if (!token) {
+      options.onSessionExpired()
+      return
+    }
+
+    const consent = await loadConsentForTx(options.txId, token)
+    if (options.isCancelled()) return
+    options.onConsentLoaded(consent)
+
+    const grants = await fetchConnectedGrants(token)
+    if (options.isCancelled()) return
+    options.onGrantsLoaded(grants)
+  } catch {
+    if (!options.isCancelled()) options.onLoadFailed()
+  }
 }
 
 function ConsentRequestCard({
@@ -124,11 +169,13 @@ function ConsentRequestCard({
 
 function ConnectedAppsCard({
   grants,
+  grantsError,
   revokingId,
   onRevoke,
   onSignOut,
 }: {
   grants: ConnectedAppGrant[]
+  grantsError: string | null
   revokingId: string | null
   onRevoke: (grantId: string) => void
   onSignOut: () => void
@@ -141,7 +188,11 @@ function ConnectedAppsCard({
           Sign out
         </Button>
       </div>
-      {grants.length === 0 ? (
+      {grantsError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {grantsError}
+        </p>
+      ) : grants.length === 0 ? (
         <p className="text-sm text-muted-foreground">No connected AI applications yet.</p>
       ) : (
         <ul className="space-y-3">
@@ -186,48 +237,50 @@ export function OAuthConsentPage({
   const [context, setContext] = useState<OAuthConsentContext | null>(null)
   const [loadingContext, setLoadingContext] = useState(false)
   const [grants, setGrants] = useState<ConnectedAppGrant[]>([])
+  const [grantsError, setGrantsError] = useState<string | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
   const [pending, setPending] = useState<Decision | null>(null)
   const [error, setError] = useState<string | null>(null)
   const submitting = useRef(false)
   const identity = user?.email?.address ?? user?.wallet?.address ?? user?.id
+  const accountKey = user?.id
 
   useEffect(() => {
+    setGrants([])
+    setGrantsError(null)
+    setContext(null)
+
     if (!ready || !authenticated) return
     let cancelled = false
 
     async function load() {
       setLoadingContext(true)
       setError(null)
-      try {
-        const token = await getAccessToken()
-        if (cancelled) return
-        if (!token) {
-          setError('Your session has expired. Sign out and sign in again to continue.')
-          return
-        }
-        if (txId) {
-          const result = await fetchConsentContext(txId, token)
-          if (cancelled) return
-          setContext(result.context)
-          if (result.error) setError(result.error)
-        }
-        const activeGrants = await fetchConnectedGrants(token)
-        if (!cancelled) setGrants(activeGrants)
-      } catch {
-        if (!cancelled) {
+      await runAuthenticatedConsentLoad({
+        txId,
+        getAccessToken,
+        isCancelled: () => cancelled,
+        onSessionExpired: () => setError(SESSION_EXPIRED_ERROR),
+        onConsentLoaded: ({ context: nextContext, error: consentError }) => {
+          setContext(nextContext)
+          if (consentError) setError(consentError)
+        },
+        onGrantsLoaded: ({ grants: nextGrants, error: listError }) => {
+          setGrants(nextGrants)
+          setGrantsError(listError)
+        },
+        onLoadFailed: () => {
           setError('Unable to reach Creative Pixels authorization service. Please try again.')
-        }
-      } finally {
-        if (!cancelled) setLoadingContext(false)
-      }
+        },
+      })
+      if (!cancelled) setLoadingContext(false)
     }
 
     void load()
     return () => {
       cancelled = true
     }
-  }, [ready, authenticated, getAccessToken, txId])
+  }, [ready, authenticated, accountKey, getAccessToken, txId])
 
   async function submitDecision(decision: Decision) {
     if (submitting.current || !txId || !context) return
@@ -243,7 +296,7 @@ export function OAuthConsentPage({
       const res = await fetch('/api/oauth-consent-decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ txId, decision, approvedScopes: context.scopes }),
+        body: JSON.stringify({ txId, decision }),
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
       })
@@ -266,7 +319,10 @@ export function OAuthConsentPage({
     setError(null)
     try {
       const token = await getAccessToken()
-      if (!token) return
+      if (!token) {
+        setError('Your session has expired. Sign in again before revoking access.')
+        return
+      }
       const res = await fetch(`/api/oauth-connections?grantId=${encodeURIComponent(grantId)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
@@ -278,6 +334,8 @@ export function OAuthConsentPage({
       } else {
         setError('Unable to revoke application access.')
       }
+    } catch {
+      setError('Network error while revoking access. Please try again.')
     } finally {
       setRevokingId(null)
     }
@@ -320,6 +378,7 @@ export function OAuthConsentPage({
           ) : null}
           <ConnectedAppsCard
             grants={grants}
+            grantsError={grantsError}
             revokingId={revokingId}
             onRevoke={(grantId) => void revokeGrant(grantId)}
             onSignOut={() => void disconnect()}
