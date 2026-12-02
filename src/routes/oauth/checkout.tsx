@@ -59,13 +59,18 @@ const checkoutErrors: Record<string, string> = {
   payment_outside_quote_window: 'The transfer was mined outside its quote window.',
 }
 
+type PaymentWallet = Pick<PendingPayment, 'signer' | 'payer'>
+type CheckoutPrice = Extract<CheckoutResult, { status: 'payment_required' }>
+
+function checkoutErrorMessage(status: number, code?: string): string {
+  if (status === 401) return 'Your session expired. Sign in again to continue.'
+  return checkoutErrors[code ?? ''] ?? 'Checkout is temporarily unavailable. Try again.'
+}
+
 async function requestCheckout(
   quoteId: string,
   getAccessToken: () => Promise<string | null>,
-  {
-    payment,
-    wallet,
-  }: { payment?: PendingPayment; wallet?: Pick<PendingPayment, 'signer' | 'payer'> },
+  details: { payment?: PendingPayment; wallet?: PaymentWallet },
 ): Promise<CheckoutResult> {
   const token = await getAccessToken()
   if (!token) throw new Error('Sign in to load this checkout.')
@@ -74,36 +79,64 @@ async function requestCheckout(
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     credentials: 'same-origin',
     referrerPolicy: 'no-referrer',
-    body: JSON.stringify({ quoteId, payment, wallet }),
+    body: JSON.stringify({ quoteId, ...details }),
   })
-  if (response.status === 401) throw new Error('Your session expired. Sign in again to continue.')
-  const data = await response.json().catch(() => null)
-  if (!response.ok || !data) {
-    const message = typeof data?.error === 'string' ? checkoutErrors[data.error] : undefined
-    throw new Error(message ?? 'Checkout is temporarily unavailable. Try again.')
-  }
-  return data as CheckoutResult
+  if (response.ok) return response.json() as Promise<CheckoutResult>
+  const data = (await response.json().catch(() => ({}))) as { error?: string }
+  throw new Error(checkoutErrorMessage(response.status, data.error))
 }
 
 function readPendingPayment(key: string): PendingPayment | null {
   try {
-    const value = localStorage.getItem(key)
-    return value ? (JSON.parse(value) as PendingPayment) : null
+    return JSON.parse(localStorage.getItem(key) ?? 'null') as PendingPayment | null
   } catch {
     return null
   }
 }
 
-function CheckoutPayment({ quoteId, userId }: { quoteId: string; userId: string }) {
+function clearPendingPayment(key: string) {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // A retained receipt is safe to verify again.
+  }
+}
+
+function linkedWallet(payer?: string | null, signer?: string | null): PaymentWallet | undefined {
+  return payer && signer ? { payer, signer } : undefined
+}
+
+async function checkoutLock(key: string, operation: () => Promise<void>): Promise<void> {
+  await (navigator.locks ? navigator.locks.request(key, operation) : operation())
+}
+
+function errorText(failure: unknown): string {
+  return failure instanceof Error ? failure.message : 'Checkout failed. Try again.'
+}
+
+async function recheckPrice(
+  displayed: CheckoutPrice,
+  refresh: () => Promise<CheckoutResult>,
+): Promise<CheckoutResult> {
+  const latest = await refresh()
+  if (latest.status === 'funded') return latest
+  if (displayed.expiresAtMs <= Date.now() || displayed.treasury !== latest.treasury) return latest
+  return displayed
+}
+
+function useCheckout(quoteId: string, userId: string) {
   const { account, signerAddress, getAccessToken } = useWalletContext()
   const { sendOps, ready } = useSmartWalletOps()
   const { balance } = useCrtvaiBalance(account)
+  const wallet = linkedWallet(account, signerAddress)
   const storageKey = `pixels:mcp-checkout:${userId}:${quoteId}`
   const [pending, setPending] = useState(() => readPendingPayment(storageKey))
   const [result, setResult] = useState<CheckoutResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
+  const fetchPrice = () => requestCheckout(quoteId, getAccessToken, { wallet })
+  const price = result?.status === 'payment_required' ? result : null
 
   async function run(operation: () => Promise<void>) {
     if (inFlight.current) return
@@ -111,10 +144,9 @@ function CheckoutPayment({ quoteId, userId }: { quoteId: string; userId: string 
     setBusy(true)
     setError(null)
     try {
-      if (navigator.locks) await navigator.locks.request(storageKey, operation)
-      else await operation()
+      await checkoutLock(storageKey, operation)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Checkout failed. Try again.')
+      setError(errorText(failure))
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -125,49 +157,131 @@ function CheckoutPayment({ quoteId, userId }: { quoteId: string; userId: string 
     const next = await requestCheckout(quoteId, getAccessToken, { payment })
     if (next.status !== 'funded')
       throw new Error('The transfer has not been applied. Retry verification.')
-    try {
-      localStorage.removeItem(storageKey)
-    } catch {
-      // A retained receipt is safe to verify again.
-    }
+    clearPendingPayment(storageKey)
     setPending(null)
     setResult(next)
   }
 
-  async function pay() {
-    const previous = pending ?? readPendingPayment(storageKey)
-    if (previous) {
-      setPending(previous)
-      return confirmPayment(previous)
-    }
-    if (result?.status !== 'payment_required' || !account || !signerAddress || !ready) return
-    if (result.expiresAtMs <= Date.now()) {
-      setResult(null)
-      throw new Error('The CRTVAI price expired. Refresh the price before paying.')
-    }
-    const latest = await requestCheckout(quoteId, getAccessToken, {
-      wallet: { signer: signerAddress, payer: account },
-    })
-    if (latest.status === 'funded') {
-      setResult(latest)
-      return
-    }
-    if (result.expiresAtMs <= Date.now() || result.treasury !== latest.treasury) {
-      setResult(latest)
-      throw new Error('The price changed. Review the updated price before paying.')
-    }
+  async function transfer(paymentWallet: PaymentWallet, reviewedPrice: CheckoutPrice) {
     // Make sure retry storage is available before asking the wallet to transfer funds.
     localStorage.setItem(storageKey, 'null')
     const { txHash } = await sendOps([
-      buildCrtvaiTransferOp(BigInt(result.proof.minCrtvaiWei), result.treasury),
+      buildCrtvaiTransferOp(BigInt(reviewedPrice.proof.minCrtvaiWei), reviewedPrice.treasury),
     ])
-    const payment = { txHash, signer: signerAddress, payer: account, proof: result.proof }
+    const payment = { ...paymentWallet, txHash, proof: reviewedPrice.proof }
     setPending(payment)
     localStorage.setItem(storageKey, JSON.stringify(payment))
     await confirmPayment(payment)
   }
 
-  if (result?.status === 'funded') {
+  async function payReviewedPrice() {
+    if (!price || !wallet) return
+    const reviewed = await recheckPrice(price, fetchPrice)
+    if (reviewed !== price) {
+      setResult(reviewed)
+      return
+    }
+    await transfer(wallet, price)
+  }
+
+  async function pay() {
+    const previous = pending ?? readPendingPayment(storageKey)
+    if (!previous) return payReviewedPrice()
+    setPending(previous)
+    await confirmPayment(previous)
+  }
+
+  return {
+    result,
+    pending,
+    busy,
+    error,
+    price,
+    balance,
+    canSend: Boolean(wallet && ready),
+    pay: () => run(pay),
+    verify: (payment: PendingPayment) => run(() => confirmPayment(payment)),
+    showPrice: () => run(async () => setResult(await fetchPrice())),
+  }
+}
+
+function QuoteSummary({ price }: { price: CheckoutPrice }) {
+  return (
+    <div>
+      <p>
+        {price.tool === 'generate_video_clip' ? 'HD video clip' : 'Creative Director music video'}
+      </p>
+      <p className="break-all font-medium">
+        {formatUnits(BigInt(price.proof.minCrtvaiWei), CRTVAI_DECIMALS)} CRTVAI
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Compute estimate ${(price.quotedUsdc6 / 1_000_000).toFixed(2)}
+      </p>
+    </div>
+  )
+}
+
+function CheckoutFeedback({ error, busy }: { error: string | null; busy: boolean }) {
+  return (
+    <>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {busy && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Processing checkout…
+        </p>
+      )}
+    </>
+  )
+}
+
+function canAffordPrice(price: CheckoutPrice | null, balance: bigint | null): boolean {
+  if (!price || balance === null) return true
+  return balance >= BigInt(price.proof.minCrtvaiWei)
+}
+
+function PayButton({ checkout }: { checkout: ReturnType<typeof useCheckout> }) {
+  const { busy, canSend, price, balance } = checkout
+  if (!price) return null
+  if (!canAffordPrice(price, balance)) {
+    return <p className="text-sm text-muted-foreground">Your wallet has insufficient CRTVAI.</p>
+  }
+  return (
+    <Button disabled={busy || !canSend} onClick={() => void checkout.pay()}>
+      Pay with CRTVAI
+    </Button>
+  )
+}
+
+function CheckoutActions({ checkout }: { checkout: ReturnType<typeof useCheckout> }) {
+  const { pending, busy, price } = checkout
+  if (pending) {
+    return (
+      <Button disabled={busy} onClick={() => void checkout.verify(pending)}>
+        Verify existing payment
+      </Button>
+    )
+  }
+  return (
+    <>
+      <PayButton checkout={checkout} />
+      <Button
+        variant={price ? 'outline' : 'default'}
+        disabled={busy}
+        onClick={() => void checkout.showPrice()}
+      >
+        {price ? 'Refresh price' : 'Show price'}
+      </Button>
+    </>
+  )
+}
+
+function CheckoutPayment({ quoteId, userId }: { quoteId: string; userId: string }) {
+  const checkout = useCheckout(quoteId, userId)
+  if (checkout.result?.status === 'funded') {
     return (
       <p role="status">
         Your account is funded. Return to your AI app to confirm the render or request a fresh quote
@@ -175,91 +289,34 @@ function CheckoutPayment({ quoteId, userId }: { quoteId: string; userId: string 
       </p>
     )
   }
-
-  const price = result?.status === 'payment_required' ? BigInt(result.proof.minCrtvaiWei) : null
-  const insufficient = price !== null && balance !== null && balance < price
-  const enoughFunds = price !== null && !insufficient
-
   return (
     <div className="flex flex-col gap-4">
-      {result?.status === 'payment_required' && (
-        <div>
-          <p>
-            {result.tool === 'generate_video_clip'
-              ? 'HD video clip'
-              : 'Creative Director music video'}
-          </p>
-          <p className="break-all font-medium">
-            {formatUnits(BigInt(result.proof.minCrtvaiWei), CRTVAI_DECIMALS)} CRTVAI
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Compute estimate ${(result.quotedUsdc6 / 1_000_000).toFixed(2)}
-          </p>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {pending ? (
-        <Button disabled={busy} onClick={() => void run(() => confirmPayment(pending))}>
-          Verify existing payment
-        </Button>
-      ) : (
-        <>
-          {insufficient && (
-            <p className="text-sm text-muted-foreground">Your wallet has insufficient CRTVAI.</p>
-          )}
-          {price !== null && (
-            <Button
-              disabled={busy || !enoughFunds || !ready || !account || !signerAddress}
-              onClick={() => void run(pay)}
-            >
-              Pay with CRTVAI
-            </Button>
-          )}
-          <Button
-            variant={price === null ? 'default' : 'outline'}
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const wallet =
-                  account && signerAddress ? { signer: signerAddress, payer: account } : undefined
-                setResult(await requestCheckout(quoteId, getAccessToken, { wallet }))
-              })
-            }
-          >
-            {price === null ? 'Show price' : 'Refresh price'}
-          </Button>
-        </>
-      )}
-      {busy && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Processing checkout…
-        </p>
-      )}
+      {checkout.price && <QuoteSummary price={checkout.price} />}
+      <CheckoutFeedback busy={checkout.busy} error={checkout.error} />
+      <CheckoutActions checkout={checkout} />
     </div>
   )
 }
 
+function CheckoutAccount({ quote }: { quote: string }) {
+  const { ready, authenticated, user, connect } = useWalletContext()
+  if (!ready) return <p role="status">Loading your Pixels account…</p>
+  if (!authenticated || !user)
+    return <Button onClick={() => void connect()}>Sign in to continue</Button>
+  return <CheckoutPayment key={`${user.id}:${quote}`} quoteId={quote} userId={user.id} />
+}
+
 function CheckoutRoute() {
   const { quote } = Route.useSearch()
-  const { ready, authenticated, user, connect } = useWalletContext()
-
   return (
     <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-6 px-6 py-12">
       <PixelsLogo className="h-7 w-fit" />
       <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6">
         <h1 className="text-xl font-semibold">Creative Pixels checkout</h1>
-        {!quote ? (
-          <p>This checkout link is missing a valid quote.</p>
-        ) : !ready ? (
-          <p role="status">Loading your Pixels account…</p>
-        ) : !authenticated || !user ? (
-          <Button onClick={() => void connect()}>Sign in to continue</Button>
+        {quote ? (
+          <CheckoutAccount quote={quote} />
         ) : (
-          <CheckoutPayment key={`${user.id}:${quote}`} quoteId={quote} userId={user.id} />
+          <p>This checkout link is missing a valid quote.</p>
         )}
       </section>
     </main>
