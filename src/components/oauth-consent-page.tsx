@@ -1,115 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
 import { PixelsLogo } from '@/components/brand/pixels-logo'
 import { Button } from '@/components/ui/button'
 import { useWalletContext } from '@/context/wallet-context'
+import type { Decision } from './oauth-consent-api'
+import type { ConnectedAppGrant, OAuthConsentContext } from './oauth-consent-api'
+import { isOAuthConsentSessionRetryError } from './oauth-consent-errors'
+import { useOAuthConsentSession } from './use-oauth-consent-session'
 
-interface OAuthConsentContext {
-  txId: string
-  clientId: string
-  clientName: string
-  redirectHost: string
-  scopes: string[]
-  resource: string
-  expiresAtMs: number
-}
-
-interface ConnectedAppGrant {
-  grantId: string
-  clientId: string
-  clientName: string
-  scopes: string[]
-  createdAtMs: number
-  revokedAtMs?: number
-}
+export { OAUTH_CONSENT_DEAD_TX, OAUTH_CONSENT_SESSION_RETRY } from './oauth-consent-errors'
 
 const SCOPE_DESCRIPTIONS: Record<string, string> = {
   'pixels:read': 'View capabilities, compute estimates, and status of your render jobs',
   'pixels:generate': 'Generate preview clips and HD video clips on your behalf',
   'pixels:direct': 'Run Creative Director multi-scene productions on your behalf',
-}
-
-type Decision = 'approve' | 'deny'
-
-const GRANTS_LOAD_ERROR =
-  'Unable to load connected AI applications. Sign out and try again, or refresh the page.'
-const SESSION_EXPIRED_ERROR = 'Your session has expired. Sign out and sign in again to continue.'
-
-async function fetchConsentContext(
-  txId: string,
-  token: string,
-): Promise<{ context: OAuthConsentContext | null; error: string | null }> {
-  const res = await fetch(`/api/oauth-consent-context?tx=${encodeURIComponent(txId)}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-  })
-  if (res.ok) return { context: (await res.json()) as OAuthConsentContext, error: null }
-  const error =
-    res.status === 404
-      ? 'This authorization request has expired or was already used. Restart connecting from your AI app.'
-      : 'Unable to load authorization request details.'
-  return { context: null, error }
-}
-
-async function fetchConnectedGrants(
-  token: string,
-): Promise<{ grants: ConnectedAppGrant[]; error: string | null }> {
-  const res = await fetch('/api/oauth-connections', {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-  })
-  if (!res.ok) {
-    return { grants: [], error: GRANTS_LOAD_ERROR }
-  }
-  const data = (await res.json()) as { grants?: ConnectedAppGrant[] }
-  return { grants: (data.grants ?? []).filter((g) => !g.revokedAtMs), error: null }
-}
-
-async function fetchInitialOAuthState(
-  txId: string,
-  getAccessToken: () => Promise<string | null>,
-): Promise<{
-  context: OAuthConsentContext | null
-  grants: ConnectedAppGrant[]
-  grantsError: string | null
-  error: string | null
-}> {
-  const token = await getAccessToken()
-  if (!token) {
-    return {
-      context: null,
-      grants: [],
-      grantsError: null,
-      error: SESSION_EXPIRED_ERROR,
-    }
-  }
-
-  const [consentSettled, grantsSettled] = await Promise.allSettled([
-    txId ? fetchConsentContext(txId, token) : Promise.resolve({ context: null, error: null }),
-    fetchConnectedGrants(token),
-  ])
-
-  let context: OAuthConsentContext | null = null
-  let error: string | null = null
-  let grants: ConnectedAppGrant[] = []
-  let grantsError: string | null = null
-
-  if (consentSettled.status === 'fulfilled') {
-    context = consentSettled.value.context
-    error = consentSettled.value.error
-  } else {
-    error = 'Unable to load authorization request details.'
-  }
-
-  if (grantsSettled.status === 'fulfilled') {
-    grants = grantsSettled.value.grants
-    grantsError = grantsSettled.value.error
-  } else {
-    grantsError = GRANTS_LOAD_ERROR
-  }
-
-  return { context, grants, grantsError, error }
 }
 
 function ScopePermissionList({ scopes }: { scopes: string[] }) {
@@ -247,77 +149,160 @@ function SignInPrompt({ onConnect }: { onConnect: () => void }) {
   )
 }
 
-function consentSessionStillMatches(
-  submitEpoch: number,
-  submitAccountKey: string | undefined,
-  submitTxId: string,
-  sessionEpoch: { current: number },
-  accountKeyRef: { current: string | undefined },
-  txIdRef: { current: string },
-  isMounted: { current: boolean },
-): boolean {
+function OAuthConsentSessionRetryCard({
+  onReauthenticate,
+}: {
+  onReauthenticate: () => Promise<void>
+}) {
   return (
-    isMounted.current &&
-    submitEpoch === sessionEpoch.current &&
-    submitAccountKey === accountKeyRef.current &&
-    submitTxId === txIdRef.current
+    <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+      <p className="text-sm text-muted-foreground">
+        Your connection request is still open. Sign in again to review and approve access.
+      </p>
+      <Button onClick={() => void onReauthenticate()}>Sign in again</Button>
+    </section>
   )
 }
 
-async function postConsentDecision(
-  token: string,
-  txId: string,
-  decision: Decision,
-): Promise<{ redirectUrl?: string; error?: string }> {
-  const res = await fetch('/api/oauth-consent-decision', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ txId, decision }),
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-  })
-  if (!res.ok) {
-    return {
-      error: 'Unable to complete authorization. Restart the connection flow from your AI app.',
-    }
-  }
-  return (await res.json()) as { redirectUrl?: string }
+function ConsentErrorAlerts({
+  error,
+  onReauthenticate,
+}: {
+  error: string | null
+  onReauthenticate: () => Promise<void>
+}) {
+  if (!error) return null
+  return (
+    <>
+      <p role="alert" className="text-sm text-destructive">
+        {error}
+      </p>
+      {isOAuthConsentSessionRetryError(error) ? (
+        <OAuthConsentSessionRetryCard onReauthenticate={onReauthenticate} />
+      ) : null}
+    </>
+  )
 }
 
-async function executeConsentDecisionSubmit(args: {
-  decision: Decision
+function OAuthConsentTxSection({
+  txId,
+  loading,
+  context,
+  identity,
+  pending,
+  onDecision,
+}: {
   txId: string
+  loading: boolean
+  context: OAuthConsentContext | null
+  identity?: string
+  pending: Decision | null
+  onDecision: (decision: Decision) => void
+}) {
+  if (!txId) return null
+  return (
+    <ConsentRequestCard
+      loading={loading}
+      context={context}
+      identity={identity}
+      pending={pending}
+      onDecision={onDecision}
+    />
+  )
+}
+
+function OAuthConsentAuthenticatedPanel({
+  txId,
+  reauthenticate,
+  disconnect,
+  getAccessToken,
+  onNavigate,
+  user,
+}: {
+  txId: string
+  reauthenticate: () => Promise<void>
+  disconnect: () => Promise<void>
   getAccessToken: () => Promise<string | null>
-  submitEpoch: number
-  submitAccountKey: string | undefined
-  submitTxId: string
-  sessionEpoch: { current: number }
-  accountKeyRef: { current: string | undefined }
-  txIdRef: { current: string }
-  isMounted: { current: boolean }
   onNavigate: (url: string) => void
-}): Promise<{ accepted: boolean; userError: string | null }> {
-  const token = await args.getAccessToken()
-  if (!token) {
-    return { accepted: false, userError: 'Your session has expired. Sign in again before retrying.' }
+  user: ReturnType<typeof useWalletContext>['user']
+}) {
+  const accountKey = user?.id
+  const identity = user?.email?.address ?? user?.wallet?.address ?? user?.id
+
+  const session = useOAuthConsentSession({
+    txId,
+    accountKey,
+    userId: user?.id,
+    getAccessToken,
+    disconnect,
+    onNavigate,
+  })
+
+  return (
+    <>
+      <OAuthConsentTxSection
+        txId={txId}
+        loading={session.loadingContext}
+        context={session.context}
+        identity={identity}
+        pending={session.pending}
+        onDecision={(decision) => void session.submitDecision(decision)}
+      />
+      <ConsentErrorAlerts error={session.error} onReauthenticate={reauthenticate} />
+      <ConnectedAppsCard
+        grants={session.grants}
+        grantsError={session.grantsError}
+        revokingId={session.revokingId}
+        signOutDisabled={session.decisionInFlight}
+        onRevoke={(grantId) => void session.revokeGrant(grantId)}
+        onSignOut={() => void session.signOut()}
+      />
+    </>
+  )
+}
+
+function OAuthConsentMainBody({
+  configured,
+  ready,
+  authenticated,
+  connect,
+  txId,
+  reauthenticate,
+  disconnect,
+  getAccessToken,
+  onNavigate,
+  user,
+}: {
+  configured: boolean
+  ready: boolean
+  authenticated: boolean
+  connect: () => void
+  txId: string
+  reauthenticate: () => Promise<void>
+  disconnect: () => Promise<void>
+  getAccessToken: () => Promise<string | null>
+  onNavigate: (url: string) => void
+  user: ReturnType<typeof useWalletContext>['user']
+}) {
+  if (!configured) {
+    return <p role="alert">Account sign-in is not configured for this environment.</p>
   }
-  const result = await postConsentDecision(token, args.txId, args.decision)
-  if (result.error) return { accepted: false, userError: result.error }
-  if (
-    result.redirectUrl &&
-    consentSessionStillMatches(
-      args.submitEpoch,
-      args.submitAccountKey,
-      args.submitTxId,
-      args.sessionEpoch,
-      args.accountKeyRef,
-      args.txIdRef,
-      args.isMounted,
-    )
-  ) {
-    args.onNavigate(result.redirectUrl)
+  if (!ready) {
+    return <p role="status">Loading sign-in…</p>
   }
-  return { accepted: true, userError: null }
+  if (!authenticated) {
+    return <SignInPrompt onConnect={connect} />
+  }
+  return (
+    <OAuthConsentAuthenticatedPanel
+      txId={txId}
+      reauthenticate={reauthenticate}
+      disconnect={disconnect}
+      getAccessToken={getAccessToken}
+      onNavigate={onNavigate}
+      user={user}
+    />
+  )
 }
 
 export function OAuthConsentPage({
@@ -329,129 +314,8 @@ export function OAuthConsentPage({
   txId: string
   onNavigate?: (url: string) => void
 }) {
-  const { configured, ready, authenticated, connect, disconnect, user, getAccessToken } =
+  const { configured, ready, authenticated, connect, disconnect, reauthenticate, user, getAccessToken } =
     useWalletContext()
-  const [context, setContext] = useState<OAuthConsentContext | null>(null)
-  const [loadingContext, setLoadingContext] = useState(false)
-  const [grants, setGrants] = useState<ConnectedAppGrant[]>([])
-  const [grantsError, setGrantsError] = useState<string | null>(null)
-  const [revokingId, setRevokingId] = useState<string | null>(null)
-  const [pending, setPending] = useState<Decision | null>(null)
-  const [decisionInFlight, setDecisionInFlight] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const submitting = useRef(false)
-  const sessionEpoch = useRef(0)
-  const isMounted = useRef(true)
-  const accountKeyRef = useRef(user?.id)
-  accountKeyRef.current = user?.id
-  const txIdRef = useRef(txId)
-  txIdRef.current = txId
-  const identity = user?.email?.address ?? user?.wallet?.address ?? user?.id
-  const accountKey = user?.id
-
-  useEffect(() => {
-    isMounted.current = true
-    return () => {
-      isMounted.current = false
-      sessionEpoch.current += 1
-    }
-  }, [])
-
-  useEffect(() => {
-    setGrants([])
-    setGrantsError(null)
-    setContext(null)
-    setPending(null)
-    setDecisionInFlight(false)
-    submitting.current = false
-    sessionEpoch.current += 1
-
-    if (!ready || !authenticated) return
-    let cancelled = false
-    async function sync() {
-      setLoadingContext(true)
-      setError(null)
-      const state = await fetchInitialOAuthState(txId, getAccessToken)
-      if (cancelled) return
-      setContext(state.context)
-      setGrants(state.grants)
-      setGrantsError(state.grantsError)
-      setError(state.error)
-      setLoadingContext(false)
-    }
-    void sync()
-    return () => {
-      cancelled = true
-    }
-  }, [ready, authenticated, accountKey, getAccessToken, txId])
-
-  async function signOut() {
-    if (decisionInFlight) return
-    sessionEpoch.current += 1
-    await disconnect()
-  }
-
-  async function submitDecision(decision: Decision) {
-    if (submitting.current || !txId || !context) return
-    submitting.current = true
-    setDecisionInFlight(true)
-    const submitEpoch = sessionEpoch.current
-    const submitAccountKey = accountKey
-    const submitTxId = txId
-    setPending(decision)
-    setError(null)
-    let decisionAccepted = false
-    try {
-      const outcome = await executeConsentDecisionSubmit({
-        decision,
-        txId,
-        getAccessToken,
-        submitEpoch,
-        submitAccountKey,
-        submitTxId,
-        sessionEpoch,
-        accountKeyRef,
-        txIdRef,
-        isMounted,
-        onNavigate,
-      })
-      if (outcome.userError) {
-        setError(outcome.userError)
-        return
-      }
-      decisionAccepted = outcome.accepted
-    } catch {
-      setError('Network error while submitting your decision. Please try again.')
-    } finally {
-      submitting.current = false
-      setDecisionInFlight(false)
-      if (!decisionAccepted) setPending(null)
-    }
-  }
-
-  async function revokeGrant(grantId: string) {
-    setRevokingId(grantId)
-    setError(null)
-    try {
-      const token = await getAccessToken()
-      if (!token) {
-        setError('Your session has expired. Sign in again before revoking access.')
-        return
-      }
-      const res = await fetch(`/api/oauth-connections?grantId=${encodeURIComponent(grantId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-      })
-      if (res.ok) setGrants((prev) => prev.filter((g) => g.grantId !== grantId))
-      else setError('Unable to revoke application access.')
-    } catch {
-      setError('Network error while revoking access. Please try again.')
-    } finally {
-      setRevokingId(null)
-    }
-  }
 
   return (
     <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-6 px-6 py-12">
@@ -459,39 +323,18 @@ export function OAuthConsentPage({
         <PixelsLogo className="h-7 w-auto" />
         <span className="text-sm font-medium text-muted-foreground">Account Authorization</span>
       </div>
-
-      {!configured ? (
-        <p role="alert">Account sign-in is not configured for this environment.</p>
-      ) : !ready ? (
-        <p role="status">Loading sign-in…</p>
-      ) : !authenticated ? (
-        <SignInPrompt onConnect={connect} />
-      ) : (
-        <>
-          {txId ? (
-            <ConsentRequestCard
-              loading={loadingContext}
-              context={context}
-              identity={identity}
-              pending={pending}
-              onDecision={(decision) => void submitDecision(decision)}
-            />
-          ) : null}
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <ConnectedAppsCard
-            grants={grants}
-            grantsError={grantsError}
-            revokingId={revokingId}
-            signOutDisabled={decisionInFlight}
-            onRevoke={(grantId) => void revokeGrant(grantId)}
-            onSignOut={() => void signOut()}
-          />
-        </>
-      )}
+      <OAuthConsentMainBody
+        configured={configured}
+        ready={ready}
+        authenticated={authenticated}
+        connect={connect}
+        txId={txId}
+        reauthenticate={reauthenticate}
+        disconnect={disconnect}
+        getAccessToken={getAccessToken}
+        onNavigate={onNavigate}
+        user={user}
+      />
     </main>
   )
 }
