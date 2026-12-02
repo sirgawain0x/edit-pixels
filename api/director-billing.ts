@@ -131,7 +131,7 @@ export async function resolveDirectorSettlementMinWei(
 }
 
 // fallow-ignore-next-line complexity
-function getDirectorTreasury(): `0x${string}` | null {
+export function getDirectorTreasury(): `0x${string}` | null {
   const raw =
     process.env.PIXELS_TREASURY_ADDRESS?.trim() ||
     process.env.VITE_SUPERFLUID_RECEIVER?.trim() ||
