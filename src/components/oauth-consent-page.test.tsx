@@ -776,11 +776,17 @@ describe('OAuthConsentPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
 
     await waitFor(() => expect(screen.getByText('No connected AI applications yet.')).toBeTruthy())
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/oauth-connections',
+      expect.objectContaining({ credentials: 'same-origin' }),
+    )
     expect(fetchMock).toHaveBeenLastCalledWith(
       '/api/oauth-connections?grantId=grant-claude',
       expect.objectContaining({
         method: 'DELETE',
         headers: { Authorization: 'Bearer privy-session-jwt' },
+        credentials: 'same-origin',
       }),
     )
   })
