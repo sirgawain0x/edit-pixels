@@ -617,6 +617,47 @@ describe('OAuthConsentPage', () => {
     }
   })
 
+  it('shows sign-in-again when access token lookup fails on approve and keeps the transaction id', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-approve-reject',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+
+    wallet.getAccessToken
+      .mockResolvedValueOnce('privy-session-jwt')
+      .mockRejectedValueOnce(new Error('token lookup failed'))
+
+    render(<OAuthConsentPage txId="tx-approve-reject" />)
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve access' }))
+
+    await waitFor(() => expect(screen.getByText(OAUTH_CONSENT_SESSION_RETRY)).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy()
+    expect(screen.getByText('Connect ChatGPT')).toBeTruthy()
+    expect(
+      fetchMock.mock.calls.some(
+        (call) => typeof call[0] === 'string' && call[0].includes('/api/oauth-consent-decision'),
+      ),
+    ).toBe(false)
+    const contextCall = fetchMock.mock.calls.find(
+      (call) => typeof call[0] === 'string' && call[0].includes('/api/oauth-consent-context'),
+    )
+    expect(contextCall?.[0]).toContain('tx=tx-approve-reject')
+  })
+
   it('shows sign-in-again for a 401 consent-decision response while keeping the connection card', async () => {
     fetchMock
       .mockResolvedValueOnce(

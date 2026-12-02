@@ -4,6 +4,7 @@ import {
   type Decision,
   type OAuthConsentContext,
   fetchInitialOAuthState,
+  OAUTH_REVOKE_SESSION_ERROR,
   revokeOAuthConnectionGrant,
 } from './oauth-consent-api'
 import { useConsentDecision } from './use-consent-decision'
@@ -98,7 +99,7 @@ export function useOAuthConsentSession(args: {
         setError(outcome.userError)
       }
     } catch {
-      setError('Your session has expired. Sign in again before revoking access.')
+      setError(OAUTH_REVOKE_SESSION_ERROR)
     } finally {
       setRevokingId(null)
     }
