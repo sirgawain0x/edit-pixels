@@ -1,9 +1,12 @@
 {
   "current": {
     "version": "current",
-    "date": "2026-11-24",
+    "date": "2026-12-02",
     "groups": {
       "added": [
+        {
+          "title": "Approve or deny when an AI app connects to your Pixels account — a clear consent screen shows who is asking, where it redirects, and which permissions it needs"
+        },
         {
           "title": "Fix transcript typos word by word — corrections update linked captions and stay saved when you transcribe again"
         },
@@ -15,6 +18,9 @@
         }
       ],
       "fixed": [
+        {
+          "title": "OAuth consent sign-in no longer tells you to restart from your AI app when only your Pixels session expired — sign in again and finish the same connection request"
+        },
         {
           "title": "Exports no longer get stuck starting up when content credentials are slow to load"
         },
