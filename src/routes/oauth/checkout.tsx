@@ -290,8 +290,13 @@ function PayButton({ checkout }: { checkout: ReturnType<typeof useCheckout> }) {
   )
 }
 
+function priceButtonLabel(canSend: boolean, hasPrice: boolean): string {
+  if (!canSend) return 'Loading wallet…'
+  return hasPrice ? 'Refresh price' : 'Show price'
+}
+
 function CheckoutActions({ checkout }: { checkout: ReturnType<typeof useCheckout> }) {
-  const { pending, busy, price } = checkout
+  const { pending, busy, price, canSend } = checkout
   if (pending) {
     return (
       <Button disabled={busy} onClick={() => void checkout.verify(pending)}>
@@ -304,10 +309,10 @@ function CheckoutActions({ checkout }: { checkout: ReturnType<typeof useCheckout
       <PayButton checkout={checkout} />
       <Button
         variant={price ? 'outline' : 'default'}
-        disabled={busy}
+        disabled={busy || !canSend}
         onClick={() => void checkout.showPrice()}
       >
-        {price ? 'Refresh price' : 'Show price'}
+        {priceButtonLabel(canSend, Boolean(price))}
       </Button>
     </>
   )
