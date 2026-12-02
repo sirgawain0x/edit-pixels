@@ -14,6 +14,7 @@ import {
   withVerifiedOAuthAccount,
   type OAuthAuthServerConfig,
 } from './_oauth-privy.js'
+import { oauthIdErrorResponse, parseOAuthId } from './_oauth-ids.js'
 import {
   grantableScopesFromTransaction,
   readOAuthScopeStrings,
@@ -33,11 +34,15 @@ function asRecord(raw: unknown): Record<string, unknown> | null {
   return typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : null
 }
 
-function parseDecisionBody(raw: unknown): { txId: string; decision: 'approve' | 'deny' } | null {
+function parseDecisionBody(
+  raw: unknown,
+): { txId: string; decision: 'approve' | 'deny' } | 'invalid_tx' | null {
   const body = asRecord(raw)
   if (!body) return null
-  const txId = readTrimmedString(body.txId)
+  const txRaw = readTrimmedString(body.txId)
   const decision = readDecision(body.decision)
+  const txId = parseOAuthId(txRaw)
+  if (txRaw && !txId) return 'invalid_tx'
   if (!txId || !decision) return null
   return { txId, decision }
 }
@@ -61,6 +66,9 @@ async function resolveTransactionScopes(
 export async function POST(request: Request): Promise<Response> {
   return withVerifiedOAuthAccount(request, async ({ account, serverConfig }) => {
     const parsed = parseDecisionBody(await request.json().catch(() => null))
+    if (parsed === 'invalid_tx') {
+      return oauthIdErrorResponse('authorization transaction id')
+    }
     if (!parsed) {
       return Response.json(
         { error: 'txId and decision ("approve" or "deny") are required' },

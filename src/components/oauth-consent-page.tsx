@@ -75,34 +75,41 @@ async function fetchInitialOAuthState(
   grantsError: string | null
   error: string | null
 }> {
-  try {
-    const token = await getAccessToken()
-    if (!token) {
-      return {
-        context: null,
-        grants: [],
-        grantsError: null,
-        error: SESSION_EXPIRED_ERROR,
-      }
-    }
-    const consentResult = txId
-      ? await fetchConsentContext(txId, token)
-      : { context: null, error: null }
-    const grantsResult = await fetchConnectedGrants(token)
-    return {
-      context: consentResult.context,
-      grants: grantsResult.grants,
-      grantsError: grantsResult.error,
-      error: consentResult.error,
-    }
-  } catch {
+  const token = await getAccessToken()
+  if (!token) {
     return {
       context: null,
       grants: [],
       grantsError: null,
-      error: 'Unable to reach Creative Pixels authorization service. Please try again.',
+      error: SESSION_EXPIRED_ERROR,
     }
   }
+
+  const [consentSettled, grantsSettled] = await Promise.allSettled([
+    txId ? fetchConsentContext(txId, token) : Promise.resolve({ context: null, error: null }),
+    fetchConnectedGrants(token),
+  ])
+
+  let context: OAuthConsentContext | null = null
+  let error: string | null = null
+  let grants: ConnectedAppGrant[] = []
+  let grantsError: string | null = null
+
+  if (consentSettled.status === 'fulfilled') {
+    context = consentSettled.value.context
+    error = consentSettled.value.error
+  } else {
+    error = 'Unable to load authorization request details.'
+  }
+
+  if (grantsSettled.status === 'fulfilled') {
+    grants = grantsSettled.value.grants
+    grantsError = grantsSettled.value.error
+  } else {
+    grantsError = GRANTS_LOAD_ERROR
+  }
+
+  return { context, grants, grantsError, error }
 }
 
 function ScopePermissionList({ scopes }: { scopes: string[] }) {
@@ -309,6 +316,7 @@ export function OAuthConsentPage({
     submitting.current = true
     setPending(decision)
     setError(null)
+    let decisionAccepted = false
     try {
       const token = await getAccessToken()
       if (!token) {
@@ -316,13 +324,17 @@ export function OAuthConsentPage({
         return
       }
       const result = await postConsentDecision(token, txId, decision)
-      if (result.error) setError(result.error)
-      else if (result.redirectUrl) onNavigate(result.redirectUrl)
+      if (result.error) {
+        setError(result.error)
+        return
+      }
+      decisionAccepted = true
+      if (result.redirectUrl) onNavigate(result.redirectUrl)
     } catch {
       setError('Network error while submitting your decision. Please try again.')
     } finally {
       submitting.current = false
-      setPending(null)
+      if (!decisionAccepted) setPending(null)
     }
   }
 

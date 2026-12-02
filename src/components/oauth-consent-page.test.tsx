@@ -103,6 +103,36 @@ describe('OAuthConsentPage', () => {
     expect(onNavigate.mock.calls[0]?.[0]).not.toContain('privy-session-jwt')
   })
 
+  it('keeps consent actions available when only the grants list fails', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-123',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'upstream' }), { status: 503 }))
+
+    render(<OAuthConsentPage txId="tx-123" />)
+
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Approve access' })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Deny' })).not.toBeDisabled()
+    expect(
+      screen.getByText(
+        'Unable to load connected AI applications. Sign out and try again, or refresh the page.',
+      ),
+    ).toBeTruthy()
+  })
+
   it('shows an error when the connected applications list fails to load', async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'upstream' }), { status: 503 }))
 
@@ -191,6 +221,47 @@ describe('OAuthConsentPage', () => {
       expect(screen.getByText('Unable to revoke application access.')).toBeTruthy(),
     )
     expect(screen.getByText('Claude')).toBeTruthy()
+  })
+
+  it('disables decision buttons after a successful handoff without redirectUrl', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            txId: 'tx-123',
+            clientId: 'client-chatgpt',
+            clientName: 'ChatGPT',
+            redirectHost: 'chatgpt.com',
+            scopes: ['pixels:read'],
+            resource: 'https://mcp.creativeplatform.xyz/mcp/account',
+            expiresAtMs: Date.now() + 600_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grants: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ grantId: 'grant-2' }), { status: 200 }))
+
+    render(<OAuthConsentPage txId="tx-123" />)
+    await waitFor(() => expect(screen.getByText('Connect ChatGPT')).toBeTruthy())
+
+    const approve = screen.getByRole('button', { name: 'Approve access' })
+    fireEvent.click(approve)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approving…' })).toBeDisabled())
+
+    const decisionCalls = fetchMock.mock.calls.filter(
+      (call) => typeof call[0] === 'string' && call[0].includes('/api/oauth-consent-decision'),
+    )
+    expect(decisionCalls).toHaveLength(1)
+
+    const reapprove = screen.getByRole('button', { name: 'Approving…' })
+    fireEvent.click(reapprove)
+    expect(
+      fetchMock.mock.calls.filter(
+        (call) => typeof call[0] === 'string' && call[0].includes('/api/oauth-consent-decision'),
+      ),
+    ).toHaveLength(1)
   })
 
   it('allows revoking an individual connected AI application', async () => {

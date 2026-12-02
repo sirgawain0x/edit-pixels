@@ -41,7 +41,18 @@ beforeEach(() => {
   )
 })
 
+const INVALID_TX_VALUES = ['.', '..', '%2e%2e', 'tx/evil', '']
+
 describe('POST /api/oauth-consent-decision', () => {
+  it.each(INVALID_TX_VALUES.map((txId) => [txId === '' ? '(empty)' : txId, txId] as const))(
+    'rejects invalid txId=%s without upstream fetch',
+    async (_label, txId) => {
+      const res = await POST(post({ txId, decision: 'approve' }))
+      expect(res.status).toBe(400)
+      expect(forwardOAuthServerRequest).not.toHaveBeenCalled()
+    },
+  )
+
   it('does not grant unrequested known scopes from the request body', async () => {
     forwardOAuthServerRequest.mockImplementation(async (_config, path, init) => {
       if (path.startsWith('/oauth/internal/transactions/')) {

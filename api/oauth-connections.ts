@@ -4,11 +4,8 @@
  * DELETE /api/oauth-connections?grantId=... — Revoke a specific application grant.
  */
 
-import {
-  forwardOAuthServerRequest,
-  OAUTH_NO_STORE_HEADERS,
-  withVerifiedOAuthAccount,
-} from './_oauth-privy.js'
+import { oauthIdErrorResponse, parseOAuthId } from './_oauth-ids.js'
+import { forwardOAuthServerRequest, withVerifiedOAuthAccount } from './_oauth-privy.js'
 
 export async function GET(request: Request): Promise<Response> {
   return withVerifiedOAuthAccount(request, async ({ account, serverConfig }) =>
@@ -21,19 +18,16 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function DELETE(request: Request): Promise<Response> {
-  return withVerifiedOAuthAccount(request, async ({ account, serverConfig }) => {
-    const grantId = new URL(request.url).searchParams.get('grantId')?.trim() || ''
-    if (!grantId) {
-      return Response.json(
-        { error: 'grantId query parameter is required' },
-        { status: 400, headers: OAUTH_NO_STORE_HEADERS },
-      )
-    }
+  const grantId = parseOAuthId(new URL(request.url).searchParams.get('grantId'))
+  if (!grantId) {
+    return oauthIdErrorResponse('grantId')
+  }
 
-    return forwardOAuthServerRequest(
+  return withVerifiedOAuthAccount(request, async ({ account, serverConfig }) =>
+    forwardOAuthServerRequest(
       serverConfig,
       `/oauth/internal/grants/${encodeURIComponent(grantId)}?privyUserId=${encodeURIComponent(account.privyUserId)}`,
       { method: 'DELETE' },
-    )
-  })
+    ),
+  )
 }
