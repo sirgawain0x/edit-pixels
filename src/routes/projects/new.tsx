@@ -8,9 +8,9 @@ import { useCreateProject } from '@/features/projects/hooks/use-project-actions'
 import { useProjectStore } from '@/features/projects/stores/project-store'
 import { PixelsLogo } from '@/components/brand/pixels-logo'
 import { Button } from '@/components/ui/button'
-import { Github } from 'lucide-react'
+import { ConnectAgentButton } from '@/components/connect-agent-button'
 import { DiscordIcon } from '@/components/brand/discord-icon'
-import { DISCORD_INVITE_URL, GITHUB_REPO_URL } from '@/config/community'
+import { DISCORD_INVITE_URL } from '@/config/community'
 import { createProjectFormSchema, type ProjectFormData } from '@/features/projects/utils/validation'
 import { WalletConnectButton } from '@/components/wallet-connect-button'
 import { useWalletContext } from '@/context/wallet-context'
@@ -121,17 +121,7 @@ function NewProject() {
                 Discord
               </a>
             </Button>
-            <Button variant="outline" size="icon" className="h-10 w-10" asChild>
-              <a
-                href={GITHUB_REPO_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-tooltip={t('projects.viewOnGitHub')}
-                data-tooltip-side="left"
-              >
-                <Github className="w-5 h-5" />
-              </a>
-            </Button>
+            <ConnectAgentButton size="icon" className="h-10 w-10" tooltipSide="left" />
           </div>
         </div>
       </div>
