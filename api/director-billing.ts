@@ -5,8 +5,9 @@
  * Quotes are USDC6; settlement is a CRTVAI transfer to the platform treasury.
  */
 
-import { createPublicClient, http, type Hex } from 'viem'
+import { createPublicClient, type Hex } from 'viem'
 import { base } from 'viem/chains'
+import { baseBillingTransport } from './_base-billing-transport.js'
 import { isPremiumWallet } from './_premium-membership.js'
 import { isPaymentLedgerReady, releasePaymentTxLog } from './_payment-ledger.js'
 import { assertPaymentPayerMatchesSigner } from './_pixels-payment-payer.js'
@@ -131,7 +132,7 @@ export async function resolveDirectorSettlementMinWei(
 }
 
 // fallow-ignore-next-line complexity
-function getDirectorTreasury(): `0x${string}` | null {
+export function getDirectorTreasury(): `0x${string}` | null {
   const raw =
     process.env.PIXELS_TREASURY_ADDRESS?.trim() ||
     process.env.VITE_SUPERFLUID_RECEIVER?.trim() ||
@@ -143,11 +144,6 @@ function getDirectorTreasury(): `0x${string}` | null {
 export function isDirectorBillingEnforced(): boolean {
   if (process.env.DIRECTOR_BILLING_SOFT === '1') return false
   return Boolean(process.env.VERCEL && getDirectorTreasury())
-}
-
-function alchemyRpcUrl(): string {
-  const key = process.env.ALCHEMY_API_KEY?.trim() || process.env.VITE_ALCHEMY_API_KEY?.trim() || ''
-  return key ? `https://base-mainnet.g.alchemy.com/v2/${key}` : 'https://mainnet.base.org'
 }
 
 export type PaymentVerifyResult =
@@ -190,7 +186,7 @@ export async function verifyDirectorPayment(options: {
 
   const client = createPublicClient({
     chain: base,
-    transport: http(alchemyRpcUrl()),
+    transport: baseBillingTransport(),
   })
 
   try {
