@@ -84,21 +84,21 @@ function statusLabel(
   t: (key: string, opts?: { defaultValue: string }) => string,
 ): string {
   if (paying) return t('director.status.paying', { defaultValue: 'Paying' })
-  if (isLocalMode && (localStatus === 'downloading' || localStatus === 'loading')) {
+  if (isLocalMode && ['downloading', 'loading'].includes(localStatus)) {
     return t('director.status.downloading', { defaultValue: 'Downloading' })
   }
-  if (phase === 'streaming' && runningTools > 0) {
+  if (phase !== 'streaming') {
+    return t('director.status.ready', { defaultValue: 'Ready' })
+  }
+  if (runningTools > 0) {
     return t('director.status.working', { defaultValue: 'Working' })
   }
-  if (phase === 'streaming' && streamingText) {
+  if (streamingText) {
     return t('director.status.writing', { defaultValue: 'Writing' })
   }
-  if (phase === 'streaming') {
-    return isLocalMode
-      ? t('director.status.drafting', { defaultValue: 'Drafting' })
-      : t('director.status.thinking', { defaultValue: 'Thinking' })
-  }
-  return t('director.status.ready', { defaultValue: 'Ready' })
+  return isLocalMode
+    ? t('director.status.drafting', { defaultValue: 'Drafting' })
+    : t('director.status.thinking', { defaultValue: 'Thinking' })
 }
 
 function AgentMark({ variant = 'agent' }: { variant?: 'agent' | 'tool' | 'error' | 'busy' }) {

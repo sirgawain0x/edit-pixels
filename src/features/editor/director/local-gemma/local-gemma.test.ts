@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { findStoryboardShotsFromMessages } from '../../seedance/parse-storyboard-shots'
 import { useDirectorStore } from '../director-store'
 import {
@@ -87,6 +87,51 @@ describe('buildLocalDraftPrompts', () => {
     expect(messages[0]?.role).toBe('system')
     expect(messages[1]?.content).toBe('turn-4')
     expect(messages[7]).toEqual({ role: 'user', content: 'New brief' })
+  })
+})
+
+describe('Local Gemma worker requests', () => {
+  afterEach(() => {
+    useDirectorStore.setState(useDirectorStore.getInitialState())
+  })
+
+  it('routes concurrent preload and chat responses by request ID', async () => {
+    const worker = new FakeLocalGemmaWorker()
+    const workerFactory = () => worker
+    const onChatProgress = vi.fn()
+    const preload = useDirectorStore.getState().preloadLocal({ workerFactory })
+    const chat = runLocalGemmaChat({
+      messages: [{ role: 'user', content: 'Draft' }],
+      workerFactory,
+      onProgress: onChatProgress,
+    })
+    const [preloadRequest, chatRequest] = worker.sent
+    if (!preloadRequest || !chatRequest) throw new Error('Expected both worker requests')
+
+    const progress = { status: 'downloading', progress: 50, file: 'model.onnx' } as const
+    const progressMessage = {
+      type: 'progress',
+      requestId: preloadRequest.requestId,
+      ...progress,
+    } as const
+    worker.emit(progressMessage)
+    expect(useDirectorStore.getState()).toMatchObject({
+      localStatus: progress.status,
+      localProgress: progress.progress,
+      localProgressFile: progress.file,
+    })
+    worker.emit({ type: 'error', requestId: chatRequest.requestId, message: 'Generation failed' })
+    await expect(chat).rejects.toThrow('Generation failed')
+
+    worker.emit({ type: 'done', requestId: preloadRequest.requestId, text: '' })
+    await expect(preload).resolves.toBeUndefined()
+    worker.emit(progressMessage)
+    expect(useDirectorStore.getState()).toMatchObject({
+      localStatus: 'ready',
+      localCached: true,
+      localProgress: 100,
+    })
+    expect(onChatProgress).not.toHaveBeenCalled()
   })
 })
 

@@ -109,62 +109,29 @@ export interface PreloadLocalGemmaOptions {
   workerFactory?: () => LocalGemmaWorkerLike
 }
 
-export function preloadLocalGemmaModel(options: PreloadLocalGemmaOptions = {}): Promise<void> {
-  const support = options.workerFactory ? { supported: true } : detectLocalGemmaSupport()
-  if (!support.supported) {
-    return Promise.reject(new Error(support.reason ?? 'Local Gemma is unavailable.'))
-  }
-
-  const worker = getOrCreateWorker(options.workerFactory)
-  const requestId = crypto.randomUUID()
-  const modelId = options.modelId ?? getLocalGemmaModelId()
-
-  return new Promise<void>((resolve, reject) => {
-    let settled = false
-
-    const cleanup = () => {
-      worker.removeEventListener('message', onMessage)
-      worker.removeEventListener('error', onError)
-    }
-
-    const onError = (event: MessageEvent<LocalGemmaWorkerResponse> | ErrorEvent) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      const msg =
-        'message' in event && event.message ? event.message : 'Local Gemma worker crashed.'
-      reject(new Error(msg))
-    }
-
-    const onMessage = (event: MessageEvent<LocalGemmaWorkerResponse> | ErrorEvent) => {
-      if (!('data' in event) || !event.data || event.data.requestId !== requestId) return
-      const payload = event.data
-      if (payload.type === 'progress') {
-        options.onProgress?.({
-          status: payload.status,
-          progress: payload.progress,
-          file: payload.file,
-        })
-      } else if (payload.type === 'done') {
-        if (settled) return
-        settled = true
-        cleanup()
-        resolve()
-      } else if (payload.type === 'error') {
-        if (settled) return
-        settled = true
-        cleanup()
-        reject(new Error(payload.message))
-      }
-    }
-
-    worker.addEventListener('message', onMessage)
-    worker.addEventListener('error', onError)
-    worker.postMessage({ type: 'preload', requestId, modelId })
-  })
+export async function preloadLocalGemmaModel(
+  options: PreloadLocalGemmaOptions = {},
+): Promise<void> {
+  await requestLocalGemma({ type: 'preload' }, options)
 }
 
 export function runLocalGemmaChat(options: RunLocalGemmaChatOptions): Promise<string> {
+  return requestLocalGemma(
+    {
+      type: 'generate',
+      messages: options.messages,
+      maxNewTokens: options.maxNewTokens,
+    },
+    options,
+  )
+}
+
+function requestLocalGemma(
+  request:
+    | { type: 'preload' }
+    | { type: 'generate'; messages: LocalGemmaChatTurn[]; maxNewTokens?: number },
+  options: PreloadLocalGemmaOptions & Pick<RunLocalGemmaChatOptions, 'signal' | 'onToken'>,
+): Promise<string> {
   const support = options.workerFactory ? { supported: true } : detectLocalGemmaSupport()
   if (!support.supported) {
     return Promise.reject(new Error(support.reason ?? 'Local Gemma is unavailable.'))
@@ -175,7 +142,6 @@ export function runLocalGemmaChat(options: RunLocalGemmaChatOptions): Promise<st
   const modelId = options.modelId ?? getLocalGemmaModelId()
 
   return new Promise<string>((resolve, reject) => {
-    let settled = false
     let accumulated = ''
 
     const cleanup = () => {
@@ -185,16 +151,12 @@ export function runLocalGemmaChat(options: RunLocalGemmaChatOptions): Promise<st
     }
 
     const onAbort = () => {
-      if (settled) return
-      settled = true
-      worker.postMessage({ type: 'abort', requestId })
       cleanup()
+      worker.postMessage({ type: 'abort', requestId })
       resolve(accumulated)
     }
 
     const onError = (event: MessageEvent<LocalGemmaWorkerResponse> | ErrorEvent) => {
-      if (settled) return
-      settled = true
       cleanup()
       const msg =
         'message' in event && event.message ? event.message : 'Local Gemma worker crashed.'
@@ -202,8 +164,9 @@ export function runLocalGemmaChat(options: RunLocalGemmaChatOptions): Promise<st
     }
 
     const onMessage = (event: MessageEvent<LocalGemmaWorkerResponse> | ErrorEvent) => {
-      if (!('data' in event) || !event.data || event.data.requestId !== requestId) return
-      const payload = event.data
+      if (!('data' in event)) return
+      const { data: payload } = event
+      if (payload?.requestId !== requestId) return
 
       switch (payload.type) {
         case 'progress':
@@ -218,14 +181,10 @@ export function runLocalGemmaChat(options: RunLocalGemmaChatOptions): Promise<st
           options.onToken?.(payload.text)
           break
         case 'done':
-          if (settled) return
-          settled = true
           cleanup()
           resolve(payload.text || accumulated)
           break
         case 'error':
-          if (settled) return
-          settled = true
           cleanup()
           reject(new Error(payload.message))
           break
@@ -241,12 +200,6 @@ export function runLocalGemmaChat(options: RunLocalGemmaChatOptions): Promise<st
     worker.addEventListener('error', onError)
     options.signal?.addEventListener('abort', onAbort, { once: true })
 
-    worker.postMessage({
-      type: 'generate',
-      requestId,
-      modelId,
-      messages: options.messages,
-      maxNewTokens: options.maxNewTokens,
-    })
+    worker.postMessage({ ...request, requestId, modelId })
   })
 }
