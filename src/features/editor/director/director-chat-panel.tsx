@@ -52,6 +52,9 @@ import {
 import { DirectorBatchPanel } from '../seedance/director-batch-panel'
 import { findStoryboardShotsFromMessages } from '../seedance/parse-storyboard-shots'
 import { isSeedanceGenerateEnabled } from '@/config/seedance'
+import { DirectorModeSwitcher } from './local-gemma/director-mode-switcher'
+import { detectLocalGemmaSupport } from './local-gemma/local-gemma-engine'
+import type { DirectorMode } from './local-gemma/local-gemma-types'
 
 const SUGGESTIONS: { key: string; text: string; label: string }[] = [
   {
@@ -76,9 +79,14 @@ function statusLabel(
   streamingText: string,
   runningTools: number,
   paying: boolean,
+  isLocalMode: boolean,
+  localStatus: string,
   t: (key: string, opts?: { defaultValue: string }) => string,
 ): string {
   if (paying) return t('director.status.paying', { defaultValue: 'Paying' })
+  if (isLocalMode && (localStatus === 'downloading' || localStatus === 'loading')) {
+    return t('director.status.downloading', { defaultValue: 'Downloading' })
+  }
   if (phase === 'streaming' && runningTools > 0) {
     return t('director.status.working', { defaultValue: 'Working' })
   }
@@ -86,7 +94,9 @@ function statusLabel(
     return t('director.status.writing', { defaultValue: 'Writing' })
   }
   if (phase === 'streaming') {
-    return t('director.status.thinking', { defaultValue: 'Thinking' })
+    return isLocalMode
+      ? t('director.status.drafting', { defaultValue: 'Drafting' })
+      : t('director.status.thinking', { defaultValue: 'Thinking' })
   }
   return t('director.status.ready', { defaultValue: 'Ready' })
 }
@@ -143,10 +153,14 @@ function DirectorPlainTextWithLinks({ text }: { text: string }) {
 function DirectorMessage({
   role,
   content,
+  source,
+  onSwitchToCloud,
   getTtsAuth,
 }: {
   role: 'user' | 'assistant' | 'tool' | 'error'
   content: unknown
+  source?: DirectorMode
+  onSwitchToCloud?: () => void
   getTtsAuth?: () => Promise<DirectorTtsAuth | null>
 }) {
   const text = directorMessageText(content)
@@ -165,6 +179,22 @@ function DirectorMessage({
       <div className="flex justify-start gap-2.5">
         <AgentMark variant="agent" />
         <div className="max-w-[88%] min-w-0 pt-0.5 text-foreground/95">
+          {source === 'local' && (
+            <div className="mb-1.5 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9px] tracking-wider text-emerald-300 uppercase">
+                Local Draft · Gemma 4
+              </span>
+              {onSwitchToCloud && (
+                <button
+                  type="button"
+                  onClick={onSwitchToCloud}
+                  className="text-[10px] text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary"
+                >
+                  Upgrade to Cloud Pro
+                </button>
+              )}
+            </div>
+          )}
           <DirectorMarkdown content={text} />
           <DirectorMessageActions text={text} getTtsAuth={getTtsAuth} />
         </div>
@@ -268,7 +298,24 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
   const streamingText = useDirectorStore((s) => s.streamingText)
   const toolCalls = useDirectorStore((s) => s.toolCalls)
   const submit = useDirectorStore((s) => s.submit)
+  const submitLocal = useDirectorStore((s) => s.submitLocal)
+  const preloadLocal = useDirectorStore((s) => s.preloadLocal)
+  const checkLocalCache = useDirectorStore((s) => s.checkLocalCache)
+  const mode = useDirectorStore((s) => s.mode)
+  const setMode = useDirectorStore((s) => s.setMode)
+  const localStatus = useDirectorStore((s) => s.localStatus)
+  const localCached = useDirectorStore((s) => s.localCached)
+  const localProgress = useDirectorStore((s) => s.localProgress)
+  const localProgressFile = useDirectorStore((s) => s.localProgressFile)
   const reportLocalError = useDirectorStore((s) => s.reportLocalError)
+  const localSupport = useMemo(() => detectLocalGemmaSupport(), [])
+  const isLocalMode = mode === 'local'
+
+  useEffect(() => {
+    if (localSupport.supported) {
+      void checkLocalCache()
+    }
+  }, [checkLocalCache, localSupport.supported])
   const cancel = useDirectorStore((s) => s.cancel)
   const clearChat = useDirectorStore((s) => s.clearChat)
   const sessionId = useDirectorStore((s) => s.sessionId)
@@ -357,7 +404,15 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
   }, [busy, startNewConversation])
   const runningTools = toolCalls.filter((call) => call.status === 'running')
   const isEmpty = messages.length === 0 && phase === 'idle' && !pendingInvoice
-  const status = statusLabel(phase, streamingText, runningTools.length, paying, t)
+  const status = statusLabel(
+    phase,
+    streamingText,
+    runningTools.length,
+    paying,
+    isLocalMode,
+    localStatus,
+    t,
+  )
   const storyboardShots = useMemo(() => findStoryboardShotsFromMessages(messages), [messages])
   const batchRenderEnabled = isSeedanceGenerateEnabled()
 
@@ -601,14 +656,32 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
     submit,
   ])
 
+  const handleSendBrief = useCallback(
+    (text: string) => {
+      if (isLocalMode) {
+        stopListening()
+        const trimmed = text.trim()
+        if (!trimmed) return
+        setInput('')
+        void submitLocal(trimmed, {
+          audioDurationSeconds: audioContext.primary?.durationSeconds,
+          audioName: audioContext.primary?.label,
+        })
+        return
+      }
+      void queueInvoice(text)
+    },
+    [audioContext.primary, isLocalMode, queueInvoice, stopListening, submitLocal],
+  )
+
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault()
-        if (!busy) queueInvoice(input)
+        if (!busy) handleSendBrief(input)
       }
     },
-    [busy, input, queueInvoice],
+    [busy, handleSendBrief, input],
   )
 
   return (
@@ -653,17 +726,29 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
           <p className="truncate text-[11px] text-muted-foreground">
             {paying
               ? t('director.identity.paying', { defaultValue: 'Confirming CRTVAI payment…' })
-              : phase !== 'idle'
-                ? t('director.identity.busy', {
-                    defaultValue: 'Planning against Vertex Agent Engine…',
+              : isLocalMode && (localStatus === 'downloading' || localStatus === 'loading')
+                ? t('director.identity.localDownloading', {
+                    defaultValue: `Downloading Gemma 4 (${localProgress}%) · one-time local cache`,
                   })
-                : hasTimelineAudio
-                  ? t('director.identity.idleWithAudio', {
-                      defaultValue: 'Timeline audio ready · priced per audio minute',
-                    })
-                  : t('director.identity.idleNeedsAudio', {
-                      defaultValue: 'Place audio on the timeline to unlock the Director',
-                    })}
+                : phase !== 'idle'
+                  ? isLocalMode
+                    ? t('director.identity.localBusy', {
+                        defaultValue: 'Drafting locally on WebGPU (Gemma 4)…',
+                      })
+                    : t('director.identity.busy', {
+                        defaultValue: 'Planning against Vertex Agent Engine…',
+                      })
+                  : isLocalMode
+                    ? t('director.identity.localIdle', {
+                        defaultValue: 'Free on-device Gemma 4 · no CRTVAI needed',
+                      })
+                    : hasTimelineAudio
+                      ? t('director.identity.idleWithAudio', {
+                          defaultValue: 'Timeline audio ready · priced per audio minute',
+                        })
+                      : t('director.identity.idleNeedsAudio', {
+                          defaultValue: 'Place audio on the timeline to unlock the Director',
+                        })}
           </p>
         </div>
         <Button
@@ -707,6 +792,22 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
           </Button>
         )}
       </header>
+
+      <DirectorModeSwitcher
+        mode={mode}
+        onModeChange={(nextMode) => {
+          if (pendingInvoice) cancelInvoice()
+          setMode(nextMode)
+        }}
+        onPreloadLocal={() => void preloadLocal()}
+        localSupported={localSupport.supported}
+        localUnsupportedReason={localSupport.reason}
+        localStatus={localStatus}
+        localCached={localCached}
+        localProgress={localProgress}
+        localProgressFile={localProgressFile}
+        disabled={phase !== 'idle' || paying}
+      />
 
       <DirectorConversationSwitcher
         conversations={parkedConversations}
@@ -785,11 +886,11 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
                   >
                     <button
                       type="button"
-                      onClick={() => queueInvoice(suggestion.text)}
-                      disabled={!hasTimelineAudio || busy}
+                      onClick={() => handleSendBrief(suggestion.text)}
+                      disabled={(!isLocalMode && !hasTimelineAudio) || busy}
                       className={cn(
                         'group flex w-full items-center gap-3 rounded-md border border-border/70 bg-secondary/20 px-3 py-2.5 text-left transition-colors',
-                        hasTimelineAudio
+                        isLocalMode || hasTimelineAudio
                           ? 'hover:border-primary/40 hover:bg-primary/5'
                           : 'cursor-not-allowed opacity-45',
                       )}
@@ -818,6 +919,8 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
             key={message.id}
             role={message.role}
             content={message.content}
+            source={message.source}
+            onSwitchToCloud={message.source === 'local' ? () => setMode('cloud') : undefined}
             getTtsAuth={getTtsAuth}
           />
         ))}
@@ -863,7 +966,15 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
         {phase === 'streaming' && !streamingText && runningTools.length === 0 && (
           <div className="flex items-center gap-2.5 text-[12px] text-muted-foreground">
             <AgentMark variant="busy" />
-            {t('director.status.planning', { defaultValue: 'Director is planning…' })}
+            {isLocalMode
+              ? localStatus === 'downloading' || localStatus === 'loading'
+                ? t('director.status.localDownloading', {
+                    defaultValue: `Downloading Gemma 4 (${localProgress}%) — grab a coffee, cached after first run…`,
+                  })
+                : t('director.status.localWarmup', {
+                    defaultValue: 'Drafting locally with Gemma 4 on WebGPU…',
+                  })
+              : t('director.status.planning', { defaultValue: 'Director is planning…' })}
           </div>
         )}
 
@@ -935,8 +1046,8 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
             <Button
               size="icon"
               className="h-9 w-9 shrink-0 rounded-lg"
-              disabled={busy || !input.trim() || !hasTimelineAudio}
-              onClick={() => queueInvoice(input)}
+              disabled={busy || !input.trim() || (!isLocalMode && !hasTimelineAudio)}
+              onClick={() => handleSendBrief(input)}
               aria-label={t('director.send', { defaultValue: 'Send brief' })}
             >
               <Send className="h-4 w-4" />
@@ -944,13 +1055,18 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
           )}
         </div>
         <p className="mt-1.5 px-0.5 font-mono text-[10px] tracking-wide text-muted-foreground/80">
-          {hasTimelineAudio
-            ? t('director.composer.hintPaid', {
-                defaultValue: 'Enter queues an invoice · CRTVAI charged per audio minute',
+          {isLocalMode
+            ? t('director.composer.hintLocal', {
+                defaultValue:
+                  'Free on-device Gemma 4 · no CRTVAI needed · storyboards unlock 1-click paid render quotes',
               })
-            : t('director.composer.hintNeedsAudio', {
-                defaultValue: 'Timeline audio required for beat-synced storyboards',
-              })}
+            : hasTimelineAudio
+              ? t('director.composer.hintPaid', {
+                  defaultValue: 'Enter queues an invoice · CRTVAI charged per audio minute',
+                })
+              : t('director.composer.hintNeedsAudio', {
+                  defaultValue: 'Timeline audio required for beat-synced storyboards',
+                })}
         </p>
       </div>
     </div>
