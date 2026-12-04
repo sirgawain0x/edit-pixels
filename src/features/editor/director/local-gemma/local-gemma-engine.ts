@@ -163,32 +163,42 @@ function requestLocalGemma(
       reject(new Error(msg))
     }
 
+    const handleUpdate = (
+      payload: Extract<LocalGemmaWorkerResponse, { type: 'progress' | 'token' }>,
+    ) => {
+      if (payload.type === 'token') {
+        accumulated += payload.text
+        options.onToken?.(payload.text)
+        return
+      }
+      options.onProgress?.({
+        status: payload.status,
+        progress: payload.progress,
+        file: payload.file,
+      })
+    }
+
+    const handleCompletion = (
+      payload: Extract<LocalGemmaWorkerResponse, { type: 'done' | 'error' }>,
+    ) => {
+      cleanup()
+      if (payload.type === 'error') {
+        reject(new Error(payload.message))
+        return
+      }
+      resolve(payload.text || accumulated)
+    }
+
     const onMessage = (event: MessageEvent<LocalGemmaWorkerResponse> | ErrorEvent) => {
       if (!('data' in event)) return
       const { data: payload } = event
       if (payload?.requestId !== requestId) return
 
-      switch (payload.type) {
-        case 'progress':
-          options.onProgress?.({
-            status: payload.status,
-            progress: payload.progress,
-            file: payload.file,
-          })
-          break
-        case 'token':
-          accumulated += payload.text
-          options.onToken?.(payload.text)
-          break
-        case 'done':
-          cleanup()
-          resolve(payload.text || accumulated)
-          break
-        case 'error':
-          cleanup()
-          reject(new Error(payload.message))
-          break
+      if (payload.type === 'progress' || payload.type === 'token') {
+        handleUpdate(payload)
+        return
       }
+      handleCompletion(payload)
     }
 
     if (options.signal?.aborted) {
