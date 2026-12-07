@@ -3,6 +3,7 @@ import type { Plugin } from 'vite-plus'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { readFileSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { POST as directorPost } from './api/director'
@@ -46,7 +47,7 @@ import { POST as pixelsDirectorBatchConfirmPost } from './api/pixels-director-ba
 import { POST as liveStyleSessionPost } from './api/live-style-session'
 import { POST as liveStyleSweepPost } from './api/live-style-sweep'
 import { isMipdStoreModule } from './src/vendor/mipd-store-id.ts'
-import { resolveReportOnlyContentSecurityPolicyForDeployment } from './content-security-policy.js'
+import { resolveContentSecurityPolicyForDeployment } from './content-security-policy.js'
 
 // Stamps public/sw.js with the hashed entry-chunk filename at build time so the service
 // worker's CACHE_VERSION — and the sw.js bytes — change on every deploy. Without this the
@@ -520,15 +521,34 @@ function vercelSiteHeaders(): Record<string, string> {
     headers?: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
   }
   const site = vercel.headers?.find((entry) => entry.source === '/(.*)')
-  const staticHeaders = Object.fromEntries(
-    (site?.headers ?? []).map((header) => [header.key, header.value]),
-  )
+  return Object.fromEntries((site?.headers ?? []).map((header) => [header.key, header.value]))
+}
+
+function contentSecurityPolicyMiddleware(mode: 'dev' | 'preview') {
+  const header = mode === 'dev' ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'
+  return (request: IncomingMessage, response: ServerResponse, next: () => void) => {
+    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
+    response.setHeader(
+      header,
+      resolveContentSecurityPolicyForDeployment({
+        vercelEnv: process.env.VERCEL_ENV,
+        gitCommitRef: process.env.VERCEL_GIT_COMMIT_REF,
+        pathname,
+      }),
+    )
+    next()
+  }
+}
+
+function contentSecurityPolicyPlugin(): Plugin {
   return {
-    ...staticHeaders,
-    'Content-Security-Policy-Report-Only': resolveReportOnlyContentSecurityPolicyForDeployment({
-      vercelEnv: process.env.VERCEL_ENV,
-      gitCommitRef: process.env.VERCEL_GIT_COMMIT_REF,
-    }),
+    name: 'pixels-content-security-policy',
+    configureServer(server) {
+      server.middlewares.use(contentSecurityPolicyMiddleware('dev'))
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(contentSecurityPolicyMiddleware('preview'))
+    },
   }
 }
 
@@ -619,6 +639,7 @@ export default defineConfig(({ mode }) => ({
     react(),
     tailwindcss(),
     serviceWorkerVersionPlugin(),
+    contentSecurityPolicyPlugin(),
     directorApiDevPlugin(),
   ]),
   resolve: {

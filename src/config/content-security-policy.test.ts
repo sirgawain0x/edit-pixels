@@ -6,12 +6,13 @@ import {
   HCAPTCHA_SCRIPT_EVAL_SOURCE,
   STAGING_PREVIEW_EXTRA_PRIVY_ORIGINS,
   LEGACY_STAGING_CONTENT_SECURITY_POLICY_REPORT_ONLY,
-  PRODUCTION_CONTENT_SECURITY_POLICY_REPORT_ONLY,
-  buildPreviewStagingReportOnlyContentSecurityPolicy,
+  MEDIA_URL_IMPORT_WORKER_PATH,
+  PRODUCTION_CONTENT_SECURITY_POLICY,
+  buildPreviewStagingContentSecurityPolicy,
   parseContentSecurityPolicyDirectives,
   resolveContentSecurityPolicyHeaders,
-  resolveReportOnlyContentSecurityPolicyForDeployment,
-  shouldUsePreviewStagingReportOnlyContentSecurityPolicy,
+  resolveContentSecurityPolicyForDeployment,
+  shouldUsePreviewStagingContentSecurityPolicy,
 } from '../../content-security-policy.js'
 
 interface HeaderEntry {
@@ -48,71 +49,115 @@ function assertDirectiveSuperset(next: string, legacy: string): void {
 }
 
 describe('content security policy', () => {
-  it('keeps CSP out of committed vercel.json so middleware owns report-only headers', () => {
+  it('allows the LottieFiles asset CDN for previews and archive downloads', () => {
+    const assetOrigin = 'https://assets-v2.lottiefiles.com'
+    for (const policy of [
+      PRODUCTION_CONTENT_SECURITY_POLICY,
+      buildPreviewStagingContentSecurityPolicy(),
+    ]) {
+      expect(directiveSources(policy, 'img-src')).toContain(assetOrigin)
+      expect(directiveSources(policy, 'connect-src')).toContain(assetOrigin)
+    }
+  })
+
+  it('allows arbitrary HTTP(S) connections only for the direct media import worker', () => {
+    const workerPolicy = resolveContentSecurityPolicyForDeployment({
+      pathname: MEDIA_URL_IMPORT_WORKER_PATH,
+    })
+    const editorPolicy = resolveContentSecurityPolicyForDeployment({ pathname: '/editor' })
+    expect(directiveSources(workerPolicy, 'connect-src')).toEqual(['http:', 'https:'])
+    expect(directiveSources(workerPolicy, 'default-src')).toEqual(["'none'"])
+    expect(directiveSources(editorPolicy, 'connect-src')).not.toContain('https:')
+    expect(directiveSources(editorPolicy, 'connect-src')).not.toContain('http:')
+  })
+
+  it('keeps CSP out of committed vercel.json and preserves X-Frame-Options: DENY', () => {
     const headers = siteHeaders()
-    expect(headers.some((header) => header.key === 'Content-Security-Policy-Report-Only')).toBe(false)
+    expect(headers.some((header) => header.key === 'Content-Security-Policy-Report-Only')).toBe(
+      false,
+    )
     expect(headers.some((header) => header.key === 'Content-Security-Policy')).toBe(false)
     expect(headers.map((header) => header.key).sort()).toEqual([
       'X-Content-Type-Options',
       'X-Frame-Options',
       'X-XSS-Protection',
     ])
+    expect(Object.fromEntries(headers.map(({ key, value }) => [key, value]))).toEqual({
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'X-XSS-Protection': '1; mode=block',
+    })
   })
 
-  it('resolves report-only CSP from VERCEL_ENV and git ref (middleware contract)', () => {
-    expect(
-      resolveReportOnlyContentSecurityPolicyForDeployment({ vercelEnv: 'production', gitCommitRef: 'prod' }),
-    ).toBe(PRODUCTION_CONTENT_SECURITY_POLICY_REPORT_ONLY)
+  it('resolves enforcing CSP from VERCEL_ENV and git ref (middleware contract)', () => {
+    const prodPolicy = resolveContentSecurityPolicyForDeployment({
+      vercelEnv: 'production',
+      gitCommitRef: 'prod',
+    })
+    expect(prodPolicy).toBe(PRODUCTION_CONTENT_SECURITY_POLICY)
+    expect(prodPolicy).not.toContain('https://*.privy.io')
 
-    const previewPolicy = resolveReportOnlyContentSecurityPolicyForDeployment({
+    const previewPolicy = resolveContentSecurityPolicyForDeployment({
       vercelEnv: 'preview',
       gitCommitRef: 'agent/privy-hcaptcha-csp-preview-33fa',
     })
-    expect(previewPolicy).toBe(buildPreviewStagingReportOnlyContentSecurityPolicy())
+    expect(previewPolicy).toBe(buildPreviewStagingContentSecurityPolicy())
     expect(directiveSources(previewPolicy, 'connect-src')).toContain('https://*.privy.io')
 
-    const stagingBranchPolicy = resolveReportOnlyContentSecurityPolicyForDeployment({
+    const stagingBranchPolicy = resolveContentSecurityPolicyForDeployment({
       vercelEnv: 'production',
       gitCommitRef: 'staging',
     })
-    expect(stagingBranchPolicy).toBe(buildPreviewStagingReportOnlyContentSecurityPolicy())
+    expect(stagingBranchPolicy).toBe(buildPreviewStagingContentSecurityPolicy())
   })
 
-  it('uses report-only (never enforcing) for preview and staging deploys', () => {
-    expect(shouldUsePreviewStagingReportOnlyContentSecurityPolicy({ vercelEnv: 'production', gitCommitRef: 'prod' })).toBe(
+  it('emits enforcing Content-Security-Policy (never report-only) for prod, staging, and preview', () => {
+    expect(
+      shouldUsePreviewStagingContentSecurityPolicy({
+        vercelEnv: 'production',
+        gitCommitRef: 'prod',
+      }),
+    ).toBe(false)
+
+    const production = resolveContentSecurityPolicyHeaders({
+      vercelEnv: 'production',
+      gitCommitRef: 'prod',
+    })
+    expect(production).toHaveLength(1)
+    expect(production.some((header) => header.key === 'Content-Security-Policy-Report-Only')).toBe(
       false,
     )
-
-    const production = resolveContentSecurityPolicyHeaders({ vercelEnv: 'production', gitCommitRef: 'prod' })
-    expect(production).toHaveLength(1)
-    expect(production.some((header) => header.key === 'Content-Security-Policy')).toBe(false)
-    expect(production[0]?.key).toBe('Content-Security-Policy-Report-Only')
-    expect(production[0]?.value).toBe(PRODUCTION_CONTENT_SECURITY_POLICY_REPORT_ONLY)
+    expect(production[0]?.key).toBe('Content-Security-Policy')
+    expect(production[0]?.value).toBe(PRODUCTION_CONTENT_SECURITY_POLICY)
 
     for (const input of [
       { vercelEnv: 'preview', gitCommitRef: 'agent/privy-hcaptcha-csp-preview-33fa' },
       { vercelEnv: 'production', gitCommitRef: 'staging' },
     ]) {
-      expect(shouldUsePreviewStagingReportOnlyContentSecurityPolicy(input)).toBe(true)
+      expect(shouldUsePreviewStagingContentSecurityPolicy(input)).toBe(true)
       const headers = resolveContentSecurityPolicyHeaders(input)
-      expect(headers.some((header) => header.key === 'Content-Security-Policy')).toBe(false)
-      const reportOnly = headers.find((header) => header.key === 'Content-Security-Policy-Report-Only')?.value ?? ''
+      expect(headers.some((header) => header.key === 'Content-Security-Policy-Report-Only')).toBe(
+        false,
+      )
+      const enforcing =
+        headers.find((header) => header.key === 'Content-Security-Policy')?.value ?? ''
       for (const name of ['script-src', 'frame-src', 'connect-src', 'style-src'] as const) {
         for (const origin of HCAPTCHA_ORIGINS) {
-          expect(directiveSources(reportOnly, name), name).toContain(origin)
+          expect(directiveSources(enforcing, name), name).toContain(origin)
         }
       }
-      expect(directiveSources(reportOnly, 'script-src')).toContain(HCAPTCHA_SCRIPT_EVAL_SOURCE)
+      expect(directiveSources(enforcing, 'script-src')).toContain(HCAPTCHA_SCRIPT_EVAL_SOURCE)
+      expect(directiveSources(enforcing, 'connect-src')).toContain('https://storage.googleapis.com')
     }
   })
 
-  it('keeps preview/staging report-only as a superset of legacy staging report-only', () => {
-    const reportOnly = buildPreviewStagingReportOnlyContentSecurityPolicy()
-    assertDirectiveSuperset(reportOnly, LEGACY_STAGING_CONTENT_SECURITY_POLICY_REPORT_ONLY)
+  it('keeps preview/staging enforcing CSP as a superset of legacy staging report-only', () => {
+    const enforcing = buildPreviewStagingContentSecurityPolicy()
+    assertDirectiveSuperset(enforcing, LEGACY_STAGING_CONTENT_SECURITY_POLICY_REPORT_ONLY)
 
     for (const origin of ['https://auth.privy.io', ...STAGING_PREVIEW_EXTRA_PRIVY_ORIGINS]) {
-      expect(directiveSources(reportOnly, 'connect-src')).toContain(origin)
-      expect(directiveSources(reportOnly, 'frame-src')).toContain(origin)
+      expect(directiveSources(enforcing, 'connect-src')).toContain(origin)
+      expect(directiveSources(enforcing, 'frame-src')).toContain(origin)
     }
     for (const origin of [
       'wss://relay.walletconnect.com',
@@ -120,12 +165,12 @@ describe('content security policy', () => {
       'wss://www.walletlink.org',
       'https://*.rpc.privy.systems',
     ]) {
-      expect(directiveSources(reportOnly, 'connect-src')).toContain(origin)
+      expect(directiveSources(enforcing, 'connect-src')).toContain(origin)
     }
   })
 
-  it('reports Privy, font, worker, and Coinbase origins in production report-only config', () => {
-    const value = PRODUCTION_CONTENT_SECURITY_POLICY_REPORT_ONLY
+  it('allows Privy, font, worker, GCS upload, and Coinbase origins in production enforcing CSP', () => {
+    const value = PRODUCTION_CONTENT_SECURITY_POLICY
 
     for (const required of [
       "default-src 'self'",
@@ -147,10 +192,12 @@ describe('content security policy', () => {
       'https://pay.coinbase.com',
       'https://hcaptcha.com',
       'https://*.hcaptcha.com',
+      'https://storage.googleapis.com',
       "worker-src 'self' blob:",
       "frame-ancestors 'none'",
     ]) {
       expect(value, required).toContain(required)
     }
+    expect(directiveSources(value, 'connect-src')).toContain('https://storage.googleapis.com')
   })
 })

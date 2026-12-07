@@ -1,13 +1,19 @@
-/** Frozen production report-only CSP (origin/prod `vercel.json`, 2026-10-16). */
-export const PRODUCTION_CONTENT_SECURITY_POLICY_REPORT_ONLY =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://hcaptcha.com https://*.hcaptcha.com https://esm.sh https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://hcaptcha.com https://*.hcaptcha.com; img-src 'self' data: blob: https://explorer-api.walletconnect.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; child-src https://auth.privy.io https://privy.create.creativeplatform.xyz https://verify.walletconnect.com https://verify.walletconnect.org https://pay.coinbase.com https://*.coinbase.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com; frame-src https://auth.privy.io https://privy.create.creativeplatform.xyz https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com https://hcaptcha.com https://*.hcaptcha.com https://pay.coinbase.com https://*.coinbase.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com; connect-src 'self' blob: data: https://auth.privy.io https://privy.create.creativeplatform.xyz wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://*.rpc.privy.systems https://explorer-api.walletconnect.com https://api.github.com https://*.g.alchemy.com https://arb1.arbitrum.io https://huggingface.co https://*.huggingface.co https://cdn.jsdelivr.net https://esm.sh https://*.esm.sh https://graphql.lottiefiles.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com https://hcaptcha.com https://*.hcaptcha.com; worker-src 'self' blob:; media-src 'self' blob: data:; manifest-src 'self'"
+/** Production enforcing CSP (Privy production + Pixels Web runtime). */
+export const PRODUCTION_CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://hcaptcha.com https://*.hcaptcha.com https://esm.sh https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://hcaptcha.com https://*.hcaptcha.com; img-src 'self' data: blob: https://explorer-api.walletconnect.com https://assets-v2.lottiefiles.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; child-src https://auth.privy.io https://privy.create.creativeplatform.xyz https://verify.walletconnect.com https://verify.walletconnect.org https://pay.coinbase.com https://*.coinbase.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com; frame-src https://auth.privy.io https://privy.create.creativeplatform.xyz https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com https://hcaptcha.com https://*.hcaptcha.com https://pay.coinbase.com https://*.coinbase.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com; connect-src 'self' blob: data: https://auth.privy.io https://privy.create.creativeplatform.xyz wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://*.rpc.privy.systems https://explorer-api.walletconnect.com https://api.github.com https://*.g.alchemy.com https://arb1.arbitrum.io https://huggingface.co https://*.huggingface.co https://cdn.jsdelivr.net https://esm.sh https://*.esm.sh https://graphql.lottiefiles.com https://assets-v2.lottiefiles.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com https://hcaptcha.com https://*.hcaptcha.com https://storage.googleapis.com; worker-src 'self' blob:; media-src 'self' blob: data:; manifest-src 'self'"
 
 /**
- * Report-only CSP previously committed on `origin/staging` before the preview/staging
- * report-only split (includes `https://*.privy.io` on iframe/connect directives).
+ * Legacy report-only CSP previously committed on `origin/staging` before enforcement
+ * (retained as a superset regression baseline in tests).
  */
 export const LEGACY_STAGING_CONTENT_SECURITY_POLICY_REPORT_ONLY =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://hcaptcha.com https://*.hcaptcha.com https://esm.sh https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://hcaptcha.com https://*.hcaptcha.com; img-src 'self' data: blob: https://explorer-api.walletconnect.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; child-src https://auth.privy.io https://*.privy.io https://privy.create.creativeplatform.xyz https://verify.walletconnect.com https://verify.walletconnect.org https://pay.coinbase.com https://*.coinbase.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com; frame-src https://auth.privy.io https://*.privy.io https://privy.create.creativeplatform.xyz https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com https://hcaptcha.com https://*.hcaptcha.com https://pay.coinbase.com https://*.coinbase.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com; connect-src 'self' blob: data: https://auth.privy.io https://*.privy.io https://privy.create.creativeplatform.xyz wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://*.rpc.privy.systems https://explorer-api.walletconnect.com https://api.github.com https://*.g.alchemy.com https://arb1.arbitrum.io https://huggingface.co https://*.huggingface.co https://cdn.jsdelivr.net https://esm.sh https://*.esm.sh https://graphql.lottiefiles.com https://accounts.google.com https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com https://hcaptcha.com https://*.hcaptcha.com; worker-src 'self' blob:; media-src 'self' blob: data:; manifest-src 'self'"
+
+export const MEDIA_URL_IMPORT_WORKER_PATH = '/media-url-import-worker.js'
+
+// Direct imports use browser fetch and CORS under this worker's own policy.
+const MEDIA_URL_IMPORT_WORKER_POLICY =
+  "default-src 'none'; connect-src http: https:; frame-ancestors 'none'"
 
 export const HCAPTCHA_SCRIPT_EVAL_SOURCE = "'wasm-unsafe-eval'"
 
@@ -47,11 +53,11 @@ function appendUniqueSources(sources, required) {
 }
 
 /**
- * Preview/staging report-only CSP: production base + staging Privy wildcard hosts +
+ * Preview/staging enforcing CSP: production base + staging Privy wildcard hosts +
  * Privy-documented hCaptcha directives (including `style-src`).
  */
-export function buildPreviewStagingReportOnlyContentSecurityPolicy(
-  basePolicy = PRODUCTION_CONTENT_SECURITY_POLICY_REPORT_ONLY,
+export function buildPreviewStagingContentSecurityPolicy(
+  basePolicy = PRODUCTION_CONTENT_SECURITY_POLICY,
 ) {
   const directives = parseContentSecurityPolicyDirectives(basePolicy)
 
@@ -72,23 +78,25 @@ export function buildPreviewStagingReportOnlyContentSecurityPolicy(
   return serializeDirectives(directives)
 }
 
-export function shouldUsePreviewStagingReportOnlyContentSecurityPolicy(input) {
+export function shouldUsePreviewStagingContentSecurityPolicy(input) {
   if (input.vercelEnv === 'preview') return true
   if (input.gitCommitRef === 'staging') return true
   return false
 }
 
-export function resolveReportOnlyContentSecurityPolicyForDeployment(input = {}) {
-  return shouldUsePreviewStagingReportOnlyContentSecurityPolicy(input)
-    ? buildPreviewStagingReportOnlyContentSecurityPolicy()
-    : PRODUCTION_CONTENT_SECURITY_POLICY_REPORT_ONLY
+export function resolveContentSecurityPolicyForDeployment(input = {}) {
+  if (input.pathname === MEDIA_URL_IMPORT_WORKER_PATH) return MEDIA_URL_IMPORT_WORKER_POLICY
+
+  return shouldUsePreviewStagingContentSecurityPolicy(input)
+    ? buildPreviewStagingContentSecurityPolicy()
+    : PRODUCTION_CONTENT_SECURITY_POLICY
 }
 
 export function resolveContentSecurityPolicyHeaders(input) {
   return [
     {
-      key: 'Content-Security-Policy-Report-Only',
-      value: resolveReportOnlyContentSecurityPolicyForDeployment(input),
+      key: 'Content-Security-Policy',
+      value: resolveContentSecurityPolicyForDeployment(input),
     },
   ]
 }
