@@ -58,7 +58,9 @@ import {
   planTrackMediaDropPlacements,
 } from '../utils/track-media-drop'
 import {
-  applyResolvedTimelineDrop,
+  executeResolvedTimelineDrop,
+  isCompositionDragPayload,
+  parseTimelineDragJsonPayload,
   resolveDroppedMediaEntriesFromExternalFiles,
   resolveDroppedMediaEntriesFromPayload,
   type DroppedMediaEntry,
@@ -696,6 +698,7 @@ export const TimelineTrack = memo(function TimelineTrack({ track }: TimelineTrac
     [findNearestAvailablePreviewSpace, fps, getCurrentCanvasSize, track.id],
   )
 
+  // fallow-ignore-next-line complexity
   const processPendingDragPreview = useCallback(() => {
     dragPreviewRafRef.current = null
     const pending = pendingDragPreviewRef.current
@@ -1071,6 +1074,65 @@ export const TimelineTrack = memo(function TimelineTrack({ track }: TimelineTrac
     [clearPendingDragPreview, previewOwnerId],
   )
 
+  const handleCompositionDrop = (data: CompositionDragData, dropFrame: number) => {
+    const activeCompositionId = useCompositionNavigationStore.getState().activeCompositionId
+    if (
+      wouldCreateCompositionCycle({
+        parentCompositionId: activeCompositionId,
+        insertedCompositionId: data.compositionId,
+        compositionById: useCompositionsStore.getState().compositionById,
+      })
+    ) {
+      return
+    }
+
+    const { compositionId, name, durationInFrames } = data
+    const store = useTimelineStore.getState()
+    const compositionById = useCompositionsStore.getState().compositionById
+    const composition = compositionById[compositionId]
+    if (!composition) {
+      logger.warn('Cannot drop composition: compound clip definition not found')
+      return
+    }
+    const { plannedItems, tracks: nextTracks } = planTrackMediaDropPlacements({
+      entries: [
+        {
+          payload: data,
+          label: name,
+          mediaType: 'video',
+          durationInFrames,
+          hasLinkedAudio: compositionHasOwnedAudio({ composition, compositionById }),
+        },
+      ],
+      dropFrame,
+      tracks: store.tracks,
+      existingItems: store.items,
+      dropTargetTrackId: track.id,
+    })
+    const plannedItem = plannedItems[0]
+    if (!plannedItem) {
+      logger.warn('Cannot drop composition: no available placement found')
+      return
+    }
+
+    if (nextTracks !== store.tracks) {
+      useTimelineStore.getState().setTracks(nextTracks)
+    }
+
+    const droppedItems = buildDroppedCompositionTimelineItems({
+      compositionId,
+      composition,
+      label: name,
+      placements: plannedItem.placements,
+    })
+    if (droppedItems.length === 0) {
+      logger.warn('Cannot drop composition: failed to build compound clip wrappers')
+      return
+    }
+
+    addItems(droppedItems)
+  }
+
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault()
     releaseTimelineDropPreviewOwner(previewOwnerId)
@@ -1090,104 +1152,47 @@ export const TimelineTrack = memo(function TimelineTrack({ track }: TimelineTrac
     }
 
     const rawJson = e.dataTransfer.getData('application/json')
-    if (rawJson) {
-      try {
-        const data = JSON.parse(rawJson)
+    const parsed = rawJson ? parseTimelineDragJsonPayload(rawJson, logger) : null
+    if (parsed?.ok) {
+      const data = parsed.data
 
-        if (data.type === 'composition') {
-          const activeCompositionId = useCompositionNavigationStore.getState().activeCompositionId
-          if (
-            wouldCreateCompositionCycle({
-              parentCompositionId: activeCompositionId,
-              insertedCompositionId: data.compositionId,
-              compositionById: useCompositionsStore.getState().compositionById,
-            })
-          ) {
-            return
-          }
-
-          const { compositionId, name, durationInFrames } = data as CompositionDragData
-          const store = useTimelineStore.getState()
-          const compositionById = useCompositionsStore.getState().compositionById
-          const composition = compositionById[compositionId]
-          if (!composition) {
-            logger.warn('Cannot drop composition: compound clip definition not found')
-            return
-          }
-          const { plannedItems, tracks: nextTracks } = planTrackMediaDropPlacements({
-            entries: [
-              {
-                payload: data,
-                label: name,
-                mediaType: 'video',
-                durationInFrames,
-                hasLinkedAudio: compositionHasOwnedAudio({ composition, compositionById }),
-              },
-            ],
-            dropFrame,
-            tracks: store.tracks,
-            existingItems: store.items,
-            dropTargetTrackId: track.id,
-          })
-          const plannedItem = plannedItems[0]
-          if (!plannedItem) {
-            logger.warn('Cannot drop composition: no available placement found')
-            return
-          }
-
-          if (nextTracks !== store.tracks) {
-            useTimelineStore.getState().setTracks(nextTracks)
-          }
-
-          const droppedItems = buildDroppedCompositionTimelineItems({
-            compositionId,
-            composition,
-            label: name,
-            placements: plannedItem.placements,
-          })
-          if (droppedItems.length === 0) {
-            logger.warn('Cannot drop composition: failed to build compound clip wrappers')
-            return
-          }
-
-          addItems(droppedItems)
-          return
-        }
-
-        if (isTimelineTemplateDragData(data)) {
-          const templateItem = buildTimelineTemplateItem(data, dropFrame)
-          if (!templateItem) {
-            toast.error(t('timeline.track.unableToAddDroppedItem'))
-            return
-          }
-
-          addItem(templateItem)
-          return
-        }
-
-        const entries = resolveDroppedMediaEntriesFromPayload(data, getMedia, logger)
-
-        if (entries.length === 0) {
-          return
-        }
-
-        const dropResult = await resolveTimelineItemsForEntries(entries, dropFrame)
-        prewarmDroppedTimelineAudio(entries, dropResult.items)
-        applyResolvedTimelineDrop({
-          addItem,
-          addItems,
-          currentTracks: useTimelineStore.getState().tracks,
-          dropResult,
-          emptyMessage: t('timeline.track.unableToAddDroppedMediaItems'),
-          notify: toast,
-          partialFailureLabel: t('timeline.track.droppedMediaItems'),
-          requestedCount: entries.length,
-          setTracks: useTimelineStore.getState().setTracks,
-        })
+      if (isCompositionDragPayload(data)) {
+        handleCompositionDrop(data as CompositionDragData, dropFrame)
         return
-      } catch (error) {
-        logger.warn('Failed to parse drag payload, falling back to file-drop handling', error)
       }
+
+      if (isTimelineTemplateDragData(data)) {
+        const templateItem = buildTimelineTemplateItem(data, dropFrame)
+        if (!templateItem) {
+          toast.error(t('timeline.track.unableToAddDroppedItem'))
+          return
+        }
+
+        addItem(templateItem)
+        return
+      }
+
+      const entries = resolveDroppedMediaEntriesFromPayload(data, getMedia, logger)
+
+      if (entries.length === 0) {
+        toast.error(t('timeline.track.noSupportedMediaInDrop'))
+        return
+      }
+
+      await executeResolvedTimelineDrop({
+        addItem,
+        addItems,
+        emptyMessage: t('timeline.track.unableToAddDroppedMediaItems'),
+        getCurrentTracks: () => useTimelineStore.getState().tracks,
+        logger,
+        notify: toast,
+        onItemsResolved: (items) => prewarmDroppedTimelineAudio(entries, items),
+        partialFailureLabel: t('timeline.track.droppedMediaItems'),
+        requestedCount: entries.length,
+        resolveDrop: () => resolveTimelineItemsForEntries(entries, dropFrame),
+        setTracks: useTimelineStore.getState().setTracks,
+      })
+      return
     }
 
     if (!e.dataTransfer.types.includes('Files')) {
@@ -1203,17 +1208,17 @@ export const TimelineTrack = memo(function TimelineTrack({ track }: TimelineTrac
       return
     }
 
-    const dropResult = await resolveTimelineItemsForEntries(droppedEntries, dropFrame)
-    prewarmDroppedTimelineAudio(droppedEntries, dropResult.items)
-    applyResolvedTimelineDrop({
+    await executeResolvedTimelineDrop({
       addItem,
       addItems,
-      currentTracks: useTimelineStore.getState().tracks,
-      dropResult,
       emptyMessage: t('timeline.track.unableToAddDroppedFiles'),
+      getCurrentTracks: () => useTimelineStore.getState().tracks,
+      logger,
       notify: toast,
+      onItemsResolved: (items) => prewarmDroppedTimelineAudio(droppedEntries, items),
       partialFailureLabel: t('timeline.track.droppedFiles'),
       requestedCount: droppedEntries.length,
+      resolveDrop: () => resolveTimelineItemsForEntries(droppedEntries, dropFrame),
       setTracks: useTimelineStore.getState().setTracks,
     })
   }
