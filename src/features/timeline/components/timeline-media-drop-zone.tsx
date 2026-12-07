@@ -460,6 +460,7 @@ export const TimelineMediaDropZone = memo(function TimelineMediaDropZone({
     }
   }, [])
 
+  // fallow-ignore-next-line complexity
   const getPreviewEntriesForDragData = useCallback(
     (dragData: ReturnType<typeof getMediaDragData>): PreviewGhostEntry[] | null => {
       if (!dragData) {
@@ -1004,6 +1005,49 @@ export const TimelineMediaDropZone = memo(function TimelineMediaDropZone({
     [addItem, buildTimelineTemplateItem, t, zone],
   )
 
+  const handleJsonDrop = useCallback(
+    async (data: unknown, dropFrame: number) => {
+      if (isCompositionDragPayload(data)) {
+        handleCompositionDrop(data as CompositionDragData, dropFrame)
+        return
+      }
+
+      if (isTimelineTemplateDragData(data)) {
+        handleTemplateDrop(data, dropFrame)
+        return
+      }
+
+      const entries = resolveDroppedMediaEntriesFromPayload(data, getMedia, logger)
+      if (entries.length === 0) {
+        toast.error(t('timeline.track.noSupportedMediaInDrop'))
+        return
+      }
+
+      await executeResolvedTimelineDrop({
+        addItem,
+        addItems,
+        emptyMessage: t('timeline.track.unableToAddDroppedMediaItems'),
+        getCurrentTracks: () => useTimelineStore.getState().tracks,
+        logger,
+        notify: toast,
+        onItemsResolved: (items) => prewarmDroppedTimelineAudio(entries, items),
+        partialFailureLabel: t('timeline.track.droppedMediaItems'),
+        requestedCount: entries.length,
+        resolveDrop: () => resolveTimelineItemsForEntries(entries, dropFrame),
+        setTracks: useTimelineStore.getState().setTracks,
+      })
+    },
+    [
+      addItem,
+      addItems,
+      getMedia,
+      handleCompositionDrop,
+      handleTemplateDrop,
+      resolveTimelineItemsForEntries,
+      t,
+    ],
+  )
+
   const handleDrop = useCallback(
     async (e: React.DragEvent) => {
       e.preventDefault()
@@ -1015,60 +1059,23 @@ export const TimelineMediaDropZone = memo(function TimelineMediaDropZone({
       clearExternalPreviewSession()
 
       const dropFrame = getDropFrame(e)
-      if (dropFrame === null) {
-        return
-      }
+      if (dropFrame === null) return
 
       const rawJson = e.dataTransfer.getData('application/json')
       const parsed = rawJson ? parseTimelineDragJsonPayload(rawJson, logger) : null
       if (parsed?.ok) {
-        const data = parsed.data
-
-        if (isCompositionDragPayload(data)) {
-          handleCompositionDrop(data as CompositionDragData, dropFrame)
-          return
-        }
-
-        if (isTimelineTemplateDragData(data)) {
-          handleTemplateDrop(data, dropFrame)
-          return
-        }
-
-        const entries = resolveDroppedMediaEntriesFromPayload(data, getMedia, logger)
-
-        if (entries.length === 0) {
-          toast.error(t('timeline.track.noSupportedMediaInDrop'))
-          return
-        }
-
-        await executeResolvedTimelineDrop({
-          addItem,
-          addItems,
-          emptyMessage: t('timeline.track.unableToAddDroppedMediaItems'),
-          getCurrentTracks: () => useTimelineStore.getState().tracks,
-          logger,
-          notify: toast,
-          onItemsResolved: (items) => prewarmDroppedTimelineAudio(entries, items),
-          partialFailureLabel: t('timeline.track.droppedMediaItems'),
-          requestedCount: entries.length,
-          resolveDrop: () => resolveTimelineItemsForEntries(entries, dropFrame),
-          setTracks: useTimelineStore.getState().setTracks,
-        })
+        await handleJsonDrop(parsed.data, dropFrame)
         return
       }
 
-      if (!e.dataTransfer.types.includes('Files')) {
-        return
-      }
+      if (!e.dataTransfer.types.includes('Files')) return
 
       const droppedEntries = await resolveDroppedMediaEntriesFromExternalFiles({
         dataTransfer: e.dataTransfer,
         importHandlesForPlacement,
         notify: toast,
       })
-      if (!droppedEntries) {
-        return
-      }
+      if (!droppedEntries) return
 
       await executeResolvedTimelineDrop({
         addItem,
@@ -1091,16 +1098,13 @@ export const TimelineMediaDropZone = memo(function TimelineMediaDropZone({
       clearZoneGhostPreviews,
       clearExternalPreviewSession,
       getDropFrame,
-      getMedia,
-      handleCompositionDrop,
-      handleTemplateDrop,
+      handleJsonDrop,
       importHandlesForPlacement,
       previewOwnerId,
       resetDragPreviewCache,
       resolveTimelineItemsForEntries,
       t,
       updateDragOverFlags,
-      zone,
     ],
   )
 
