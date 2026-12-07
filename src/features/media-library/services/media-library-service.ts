@@ -142,6 +142,31 @@ function isKnownMediaPageHost(hostname: string): boolean {
   )
 }
 
+function requireDownloadedMedia(
+  response: Awaited<ReturnType<typeof downloadMediaUrl>>,
+  hostname: string,
+): Blob {
+  if (!response.ok) {
+    throw new Error(
+      `Failed to download media (${response.status}${response.statusText ? ` ${response.statusText}` : ''}).`,
+    )
+  }
+
+  if (response.isPage) {
+    throw new Error(
+      isKnownMediaPageHost(hostname)
+        ? 'YouTube and similar page URLs are not direct media files here yet. Paste a direct MP4/MP3/image URL, or download the media first.'
+        : 'That URL points to a web page, not a media file. Paste the direct file URL instead.',
+    )
+  }
+
+  if (!response.blob?.size) {
+    throw new Error('The downloaded file was empty.')
+  }
+
+  return response.blob
+}
+
 function extractContentDispositionFileName(contentDisposition: string | null): string | null {
   if (!contentDisposition) return null
 
@@ -831,28 +856,7 @@ class MediaLibraryService {
       )
     }
 
-    if (!response.ok) {
-      throw new Error(
-        `Failed to download media (${response.status}${response.statusText ? ` ${response.statusText}` : ''}).`,
-      )
-    }
-
-    if (response.isPage) {
-      if (isKnownMediaPageHost(parsedUrl.hostname)) {
-        throw new Error(
-          'YouTube and similar page URLs are not direct media files here yet. Paste a direct MP4/MP3/image URL, or download the media first.',
-        )
-      }
-      throw new Error(
-        'That URL points to a web page, not a media file. Paste the direct file URL instead.',
-      )
-    }
-
-    const { blob } = response
-    if (!blob?.size) {
-      throw new Error('The downloaded file was empty.')
-    }
-
+    const blob = requireDownloadedMedia(response, parsedUrl.hostname)
     const mimeType = normalizeMimeType(blob.type) || response.mimeType
     const fileName = buildImportedUrlFileName(
       parsedUrl.toString(),
