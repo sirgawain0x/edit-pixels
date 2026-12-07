@@ -1,14 +1,14 @@
 import { next } from '@vercel/functions'
-import { resolveReportOnlyContentSecurityPolicyForDeployment } from './content-security-policy.js'
+import { resolveContentSecurityPolicyForDeployment } from './content-security-policy.js'
 
 export default async function middleware(_request: Request): Promise<Response> {
-  const policy = resolveReportOnlyContentSecurityPolicyForDeployment({
+  const policy = resolveContentSecurityPolicyForDeployment({
     vercelEnv: process.env.VERCEL_ENV,
     gitCommitRef: process.env.VERCEL_GIT_COMMIT_REF,
   })
   return next({
     headers: {
-      'Content-Security-Policy-Report-Only': policy,
+      'Content-Security-Policy': policy,
     },
   })
 }

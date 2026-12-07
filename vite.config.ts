@@ -46,7 +46,7 @@ import { POST as pixelsDirectorBatchConfirmPost } from './api/pixels-director-ba
 import { POST as liveStyleSessionPost } from './api/live-style-session'
 import { POST as liveStyleSweepPost } from './api/live-style-sweep'
 import { isMipdStoreModule } from './src/vendor/mipd-store-id.ts'
-import { resolveReportOnlyContentSecurityPolicyForDeployment } from './content-security-policy.js'
+import { resolveContentSecurityPolicyForDeployment } from './content-security-policy.js'
 
 // Stamps public/sw.js with the hashed entry-chunk filename at build time so the service
 // worker's CACHE_VERSION — and the sw.js bytes — change on every deploy. Without this the
@@ -515,7 +515,7 @@ function directorApiDevPlugin(): Plugin {
   }
 }
 
-function vercelSiteHeaders(): Record<string, string> {
+function vercelSiteHeaders(mode: 'dev' | 'preview'): Record<string, string> {
   const vercel = JSON.parse(readFileSync(new URL('./vercel.json', import.meta.url), 'utf8')) as {
     headers?: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
   }
@@ -523,9 +523,11 @@ function vercelSiteHeaders(): Record<string, string> {
   const staticHeaders = Object.fromEntries(
     (site?.headers ?? []).map((header) => [header.key, header.value]),
   )
+  const cspHeaderKey =
+    mode === 'dev' ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'
   return {
     ...staticHeaders,
-    'Content-Security-Policy-Report-Only': resolveReportOnlyContentSecurityPolicyForDeployment({
+    [cspHeaderKey]: resolveContentSecurityPolicyForDeployment({
       vercelEnv: process.env.VERCEL_ENV,
       gitCommitRef: process.env.VERCEL_GIT_COMMIT_REF,
     }),
@@ -633,7 +635,7 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     strictPort: true,
     headers: {
-      ...vercelSiteHeaders(),
+      ...vercelSiteHeaders('dev'),
       'Cross-Origin-Embedder-Policy': 'require-corp',
       'Cross-Origin-Opener-Policy': 'same-origin',
       // Enables the JS self-profiling API (new Profiler(...)) for dev-time
@@ -643,7 +645,7 @@ export default defineConfig(({ mode }) => ({
   },
   preview: {
     headers: {
-      ...vercelSiteHeaders(),
+      ...vercelSiteHeaders('preview'),
       'Cross-Origin-Embedder-Policy': 'require-corp',
       'Cross-Origin-Opener-Policy': 'same-origin',
     },
