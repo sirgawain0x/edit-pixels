@@ -3,6 +3,7 @@ import type { Plugin } from 'vite-plus'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { readFileSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { POST as directorPost } from './api/director'
@@ -515,22 +516,39 @@ function directorApiDevPlugin(): Plugin {
   }
 }
 
-function vercelSiteHeaders(mode: 'dev' | 'preview'): Record<string, string> {
+function vercelSiteHeaders(): Record<string, string> {
   const vercel = JSON.parse(readFileSync(new URL('./vercel.json', import.meta.url), 'utf8')) as {
     headers?: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
   }
   const site = vercel.headers?.find((entry) => entry.source === '/(.*)')
-  const staticHeaders = Object.fromEntries(
-    (site?.headers ?? []).map((header) => [header.key, header.value]),
-  )
-  const cspHeaderKey =
-    mode === 'dev' ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'
+  return Object.fromEntries((site?.headers ?? []).map((header) => [header.key, header.value]))
+}
+
+function contentSecurityPolicyMiddleware(mode: 'dev' | 'preview') {
+  const header = mode === 'dev' ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'
+  return (request: IncomingMessage, response: ServerResponse, next: () => void) => {
+    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
+    response.setHeader(
+      header,
+      resolveContentSecurityPolicyForDeployment({
+        vercelEnv: process.env.VERCEL_ENV,
+        gitCommitRef: process.env.VERCEL_GIT_COMMIT_REF,
+        pathname,
+      }),
+    )
+    next()
+  }
+}
+
+function contentSecurityPolicyPlugin(): Plugin {
   return {
-    ...staticHeaders,
-    [cspHeaderKey]: resolveContentSecurityPolicyForDeployment({
-      vercelEnv: process.env.VERCEL_ENV,
-      gitCommitRef: process.env.VERCEL_GIT_COMMIT_REF,
-    }),
+    name: 'pixels-content-security-policy',
+    configureServer(server) {
+      server.middlewares.use(contentSecurityPolicyMiddleware('dev'))
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(contentSecurityPolicyMiddleware('preview'))
+    },
   }
 }
 
@@ -621,6 +639,7 @@ export default defineConfig(({ mode }) => ({
     react(),
     tailwindcss(),
     serviceWorkerVersionPlugin(),
+    contentSecurityPolicyPlugin(),
     directorApiDevPlugin(),
   ]),
   resolve: {
@@ -635,7 +654,7 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     strictPort: true,
     headers: {
-      ...vercelSiteHeaders('dev'),
+      ...vercelSiteHeaders(),
       'Cross-Origin-Embedder-Policy': 'require-corp',
       'Cross-Origin-Opener-Policy': 'same-origin',
       // Enables the JS self-profiling API (new Profiler(...)) for dev-time
@@ -645,7 +664,7 @@ export default defineConfig(({ mode }) => ({
   },
   preview: {
     headers: {
-      ...vercelSiteHeaders('preview'),
+      ...vercelSiteHeaders(),
       'Cross-Origin-Embedder-Policy': 'require-corp',
       'Cross-Origin-Opener-Policy': 'same-origin',
     },

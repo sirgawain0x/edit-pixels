@@ -6,6 +6,7 @@ import {
   HCAPTCHA_SCRIPT_EVAL_SOURCE,
   STAGING_PREVIEW_EXTRA_PRIVY_ORIGINS,
   LEGACY_STAGING_CONTENT_SECURITY_POLICY_REPORT_ONLY,
+  MEDIA_URL_IMPORT_WORKER_PATH,
   PRODUCTION_CONTENT_SECURITY_POLICY,
   buildPreviewStagingContentSecurityPolicy,
   parseContentSecurityPolicyDirectives,
@@ -48,6 +49,28 @@ function assertDirectiveSuperset(next: string, legacy: string): void {
 }
 
 describe('content security policy', () => {
+  it('allows the LottieFiles asset CDN for previews and archive downloads', () => {
+    const assetOrigin = 'https://assets-v2.lottiefiles.com'
+    for (const policy of [
+      PRODUCTION_CONTENT_SECURITY_POLICY,
+      buildPreviewStagingContentSecurityPolicy(),
+    ]) {
+      expect(directiveSources(policy, 'img-src')).toContain(assetOrigin)
+      expect(directiveSources(policy, 'connect-src')).toContain(assetOrigin)
+    }
+  })
+
+  it('allows arbitrary HTTP(S) connections only for the direct media import worker', () => {
+    const workerPolicy = resolveContentSecurityPolicyForDeployment({
+      pathname: MEDIA_URL_IMPORT_WORKER_PATH,
+    })
+    const editorPolicy = resolveContentSecurityPolicyForDeployment({ pathname: '/editor' })
+    expect(directiveSources(workerPolicy, 'connect-src')).toEqual(['http:', 'https:'])
+    expect(directiveSources(workerPolicy, 'default-src')).toEqual(["'none'"])
+    expect(directiveSources(editorPolicy, 'connect-src')).not.toContain('https:')
+    expect(directiveSources(editorPolicy, 'connect-src')).not.toContain('http:')
+  })
+
   it('keeps CSP out of committed vercel.json and preserves X-Frame-Options: DENY', () => {
     const headers = siteHeaders()
     expect(headers.some((header) => header.key === 'Content-Security-Policy-Report-Only')).toBe(

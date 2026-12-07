@@ -77,6 +77,7 @@ import { opfsService } from './opfs-service'
 import { proxyService } from './proxy-service'
 import { ensureFileHandlePermission, FileAccessError } from './file-access'
 import { enqueueBackgroundMediaWork } from './background-media-work'
+import { downloadMediaUrl } from './download-media-url'
 import {
   getGeneratedImageDimensions,
   getThumbnailDimensions,
@@ -132,10 +133,6 @@ const MIME_TYPE_TO_EXTENSION: Record<string, string> = {
 
 function normalizeMimeType(value: string | null | undefined): string {
   return value?.split(';')[0]?.trim().toLowerCase() ?? ''
-}
-
-function isPageMimeType(mimeType: string): boolean {
-  return mimeType.startsWith('text/') || mimeType === 'application/xhtml+xml'
 }
 
 function isKnownMediaPageHost(hostname: string): boolean {
@@ -824,9 +821,9 @@ class MediaLibraryService {
   private async fetchMediaFromUrl(url: string): Promise<File> {
     const parsedUrl = parseMediaImportUrl(url.trim())
 
-    let response: Response
+    let response: Awaited<ReturnType<typeof downloadMediaUrl>>
     try {
-      response = await fetch(parsedUrl.toString())
+      response = await downloadMediaUrl(parsedUrl.toString())
     } catch (error) {
       logger.warn(`Failed to fetch media URL "${parsedUrl.toString()}":`, error)
       throw new Error(
@@ -840,8 +837,7 @@ class MediaLibraryService {
       )
     }
 
-    const responseMimeType = normalizeMimeType(response.headers.get('content-type'))
-    if (isPageMimeType(responseMimeType)) {
+    if (response.isPage) {
       if (isKnownMediaPageHost(parsedUrl.hostname)) {
         throw new Error(
           'YouTube and similar page URLs are not direct media files here yet. Paste a direct MP4/MP3/image URL, or download the media first.',
@@ -852,16 +848,16 @@ class MediaLibraryService {
       )
     }
 
-    const blob = await response.blob()
-    if (blob.size === 0) {
+    const { blob } = response
+    if (!blob?.size) {
       throw new Error('The downloaded file was empty.')
     }
 
-    const mimeType = normalizeMimeType(blob.type) || responseMimeType
+    const mimeType = normalizeMimeType(blob.type) || response.mimeType
     const fileName = buildImportedUrlFileName(
       parsedUrl.toString(),
       response.url,
-      response.headers.get('content-disposition'),
+      response.contentDisposition,
       mimeType,
     )
 
