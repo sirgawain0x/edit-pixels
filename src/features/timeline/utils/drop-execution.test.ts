@@ -6,6 +6,8 @@ import type { MediaMetadata } from '@/types/storage'
 import {
   applyResolvedTimelineDrop,
   buildDroppedMediaEntriesFromImportedMedia,
+  executeResolvedTimelineDrop,
+  parseTimelineDragJsonPayload,
   resolveDroppedMediaEntriesFromPayload,
 } from './drop-execution'
 
@@ -141,6 +143,54 @@ describe('drop-execution', () => {
       'Unable to add dropped media items. No compatible track or open space was available for 2 dropped media items.',
     )
     expect(notify.warning).not.toHaveBeenCalled()
+    expect(setTracks).not.toHaveBeenCalled()
+    expect(addItem).not.toHaveBeenCalled()
+    expect(addItems).not.toHaveBeenCalled()
+  })
+
+  it('parses valid drag JSON and logs a warning only for malformed JSON', () => {
+    const logger = { warn: vi.fn(), error: vi.fn() }
+
+    expect(parseTimelineDragJsonPayload('{"type":"media-item"}', logger)).toEqual({
+      ok: true,
+      data: { type: 'media-item' },
+    })
+    expect(logger.warn).not.toHaveBeenCalled()
+
+    expect(parseTimelineDragJsonPayload('{not-json', logger)).toEqual({ ok: false })
+    expect(logger.warn).toHaveBeenCalledOnce()
+  })
+
+  it('surfaces a visible error toast when drop resolution rejects instead of failing silently', async () => {
+    const logger = { warn: vi.fn(), error: vi.fn() }
+    const notify = { error: vi.fn(), warning: vi.fn() }
+    const addItem = vi.fn()
+    const addItems = vi.fn()
+    const setTracks = vi.fn()
+    const onItemsResolved = vi.fn()
+
+    const applied = await executeResolvedTimelineDrop({
+      addItem,
+      addItems,
+      emptyMessage: 'Unable to add dropped media items',
+      getCurrentTracks: () => ['track-a'],
+      logger,
+      notify,
+      onItemsResolved,
+      partialFailureLabel: 'dropped media items',
+      requestedCount: 1,
+      resolveDrop: async () => {
+        throw new Error('Workspace permission lost')
+      },
+      setTracks,
+    })
+
+    expect(applied).toBe(false)
+    expect(logger.error).toHaveBeenCalledOnce()
+    expect(notify.error).toHaveBeenCalledWith('Unable to add dropped media items', {
+      description: 'Workspace permission lost',
+    })
+    expect(onItemsResolved).not.toHaveBeenCalled()
     expect(setTracks).not.toHaveBeenCalled()
     expect(addItem).not.toHaveBeenCalled()
     expect(addItems).not.toHaveBeenCalled()
