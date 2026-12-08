@@ -11,14 +11,14 @@ import {
  */
 export function bindSwapActionsToSmartAccount(
   client: Parameters<typeof swapActions>[0],
-  getSmartAccountAddress: () => Address | undefined,
+  smartAccountAddress: Address | undefined,
 ): SwapActions {
   const base = swapActions(client)
   return {
-    requestQuoteV0: (params: RequestQuoteV0Params) => {
-      const account = params.account ?? getSmartAccountAddress()
+    requestQuoteV0: async (params: RequestQuoteV0Params) => {
+      const account = params.account ?? smartAccountAddress
       if (!account) {
-        throw new Error('Smart account not provisioned yet')
+        return Promise.reject(new Error('Smart account not provisioned yet'))
       }
       return base.requestQuoteV0({ ...params, account })
     },

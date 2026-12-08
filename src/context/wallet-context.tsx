@@ -5,7 +5,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -91,10 +90,9 @@ function WalletContextInner({ children }: { children: ReactNode }) {
   const { ready, authenticated, user, login, logout, connectWallet, getAccessToken } = usePrivy()
   const { wallets, ready: walletsReady } = useWallets()
   const [walletClient, setWalletClient] = useState<WalletClient | null>(null)
-  const [provisionedAccount, setProvisionedAccount] = useState<{
-    client: SmartWalletClient
-    address: Address
-  }>()
+  const [provisionedSmartAccountAddress, setProvisionedSmartAccountAddress] = useState<
+    Address | undefined
+  >()
   const [smartAccountStatus, setSmartAccountStatus] = useState<SmartAccountStatus>('idle')
   const [smartAccountRetryKey, setSmartAccountRetryKey] = useState(0)
   const [chain, setChain] = useState<Chain>(DEFAULT_CHAIN)
@@ -109,8 +107,6 @@ function WalletContextInner({ children }: { children: ReactNode }) {
 
   const signerAddress =
     authenticated && activeWallet ? (activeWallet.address as Address) : undefined
-
-  const smartAccountAddressRef = useRef<Address | undefined>(undefined)
 
   useEffect(() => {
     let cancelled = false
@@ -149,7 +145,7 @@ function WalletContextInner({ children }: { children: ReactNode }) {
 
   // Single smart wallet client — requestAccount runs on this instance so internal
   // account state stays aligned with prepareCalls/sendCalls (avoids EIP-7702).
-  const smartWalletClient = useMemo<SmartWalletClient | null>(() => {
+  const coreSmartWalletClient = useMemo<AlchemySmartWalletClient | null>(() => {
     if (
       !signerAddress ||
       walletClient?.account?.address !== signerAddress ||
@@ -169,21 +165,21 @@ function WalletContextInner({ children }: { children: ReactNode }) {
       chain,
       signer: walletClient as never,
     })
-      .extend((client) =>
-        bindSwapActionsToSmartAccount(client, () => smartAccountAddressRef.current),
-      ) as SmartWalletClient
   }, [walletClient, chain, signerAddress, getAccessToken])
 
-  const smartAccountAddress =
-    provisionedAccount?.client === smartWalletClient ? provisionedAccount.address : undefined
+  const smartWalletClient = useMemo<SmartWalletClient | null>(() => {
+    if (!coreSmartWalletClient) return null
+    return coreSmartWalletClient
+      .extend((client) =>
+        bindSwapActionsToSmartAccount(client, provisionedSmartAccountAddress),
+      ) as SmartWalletClient
+  }, [coreSmartWalletClient, provisionedSmartAccountAddress])
+
+  const smartAccountAddress = provisionedSmartAccountAddress
 
   useEffect(() => {
-    smartAccountAddressRef.current = smartAccountAddress
-  }, [smartAccountAddress])
-
-  useEffect(() => {
-    if (!smartWalletClient || !signerAddress) {
-      setProvisionedAccount(undefined)
+    if (!coreSmartWalletClient || !signerAddress) {
+      setProvisionedSmartAccountAddress(undefined)
       setSmartAccountStatus('idle')
       return
     }
@@ -193,7 +189,7 @@ function WalletContextInner({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         const smartAccount = await Promise.race([
-          smartWalletClient.requestAccount({
+          coreSmartWalletClient.requestAccount({
             signerAddress,
             creationHint: {
               accountType: PIXELS_SMART_ACCOUNT_TYPE,
@@ -219,13 +215,13 @@ function WalletContextInner({ children }: { children: ReactNode }) {
           if (!isAddressEqual(smartAccount.address, expectedAddress)) {
             throw new Error('Smart wallet address does not match the Pixels wallet for this signer')
           }
-          setProvisionedAccount({ client: smartWalletClient, address: smartAccount.address })
+          setProvisionedSmartAccountAddress(smartAccount.address)
           setSmartAccountStatus('ready')
           setError(null)
         }
       } catch (e) {
         if (!cancelled) {
-          setProvisionedAccount(undefined)
+          setProvisionedSmartAccountAddress(undefined)
           setSmartAccountStatus('error')
           setError(e instanceof Error ? e : new Error(String(e)))
         }
@@ -236,7 +232,7 @@ function WalletContextInner({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [smartWalletClient, signerAddress, smartAccountRetryKey])
+  }, [coreSmartWalletClient, signerAddress, smartAccountRetryKey])
 
   const retrySmartAccount = useCallback(() => {
     setError(null)
