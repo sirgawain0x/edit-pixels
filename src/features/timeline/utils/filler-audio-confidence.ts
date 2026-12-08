@@ -80,6 +80,10 @@ async function getClassifier(): Promise<ZeroShotAudioClassifier> {
     const { env, pipeline } = (await import('@huggingface/transformers')) as TransformersModule
     env.useBrowserCache = true
     env.allowLocalModels = false
+    const { configureTransformersOrtWasmPaths } = await import('@/shared/utils/ort-wasm-paths')
+    configureTransformersOrtWasmPaths(
+      env as Parameters<typeof configureTransformersOrtWasmPaths>[0],
+    )
 
     try {
       return await pipeline('zero-shot-audio-classification', CLAP_MODEL_ID, {
