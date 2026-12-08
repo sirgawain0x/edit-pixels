@@ -49,6 +49,17 @@ function assertDirectiveSuperset(next: string, legacy: string): void {
 }
 
 describe('content security policy', () => {
+  it('does not allow esm.sh or cdn.jsdelivr.net in script-src', () => {
+    for (const policy of [
+      PRODUCTION_CONTENT_SECURITY_POLICY,
+      buildPreviewStagingContentSecurityPolicy(),
+    ]) {
+      const sources = directiveSources(policy, 'script-src')
+      expect(sources.some((source) => source.includes('esm.sh'))).toBe(false)
+      expect(sources.some((source) => source.includes('jsdelivr'))).toBe(false)
+    }
+  })
+
   it('allows the LottieFiles asset CDN for previews and archive downloads', () => {
     const assetOrigin = 'https://assets-v2.lottiefiles.com'
     for (const policy of [

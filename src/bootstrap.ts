@@ -1,3 +1,5 @@
+import './zod-csp'
+
 const APP_SHELL_CACHE_PREFIX = 'pixels-app-shell-'
 
 async function removeProductionAppShellFromDevelopment(): Promise<boolean> {

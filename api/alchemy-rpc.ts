@@ -3,20 +3,17 @@
  * Server-side Alchemy JSON-RPC proxy.
  * Keeps `ALCHEMY_API_KEY` and `ALCHEMY_POLICY_ID` private on the server:
  * - `target=wallet`: Privy-authenticated Alchemy Smart Wallet API proxy with server-side
- *   paymaster policy injection on `wallet_prepareCalls` and `wallet_requestQuote_v0`.
+ *   paymaster policy injection on `wallet_prepareCalls`.
  * - `target=base` | `target=arbitrum`: allowlisted read-only chain RPC with public RPC fallback.
  */
 
-import { toHex } from 'viem'
 import { arbitrum, base } from 'viem/chains'
+import { applyServerPaymasterPolicy } from './alchemy-paymaster-policy.js'
 import { checkPixelsRateLimits } from './_rate-limit.js'
-import { USDC_ADDRESS_BY_CHAIN_ID } from './_usdc-by-chain-id.js'
 import { getBearerToken, verifyPrivyAccessToken } from './_wallet-auth.js'
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
 const UPSTREAM_TIMEOUT_MS = 15_000
-const DEFAULT_MAX_GAS_USDC6 = 1_000_000
-
 const WALLET_ALLOWED_METHODS = new Set([
   'wallet_requestAccount',
   'wallet_prepareCalls',
@@ -28,8 +25,6 @@ const WALLET_ALLOWED_METHODS = new Set([
   'wallet_getSwapQuote',
   'eth_chainId',
 ])
-
-const PAYMASTER_INJECT_METHODS = new Set(['wallet_prepareCalls', 'wallet_requestQuote_v0'])
 
 const READ_ALLOWED_METHODS = new Set([
   'eth_call',
@@ -76,73 +71,6 @@ function jsonError(error: string, status: number): Response {
 function getServerAlchemyKey(): string | null {
   const key = process.env.ALCHEMY_API_KEY?.trim() || process.env.VITE_ALCHEMY_API_KEY?.trim()
   return key || null
-}
-
-function getServerPolicyConfig(): {
-  policyId: string | null
-  policyType: string
-  maxUsdc6: number
-} {
-  const policyId =
-    process.env.ALCHEMY_POLICY_ID?.trim() || process.env.VITE_ALCHEMY_POLICY_ID?.trim() || null
-  const policyType = (
-    process.env.ALCHEMY_GAS_POLICY_TYPE?.trim() ||
-    process.env.VITE_ALCHEMY_GAS_POLICY_TYPE?.trim() ||
-    'none'
-  ).toLowerCase()
-  const rawMax = Number(
-    process.env.ALCHEMY_GAS_MAX_USDC6?.trim() ||
-      process.env.VITE_ALCHEMY_GAS_MAX_USDC6?.trim() ||
-      DEFAULT_MAX_GAS_USDC6,
-  )
-  const maxUsdc6 =
-    Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : DEFAULT_MAX_GAS_USDC6
-  return { policyId, policyType, maxUsdc6 }
-}
-
-function parseChainId(raw: unknown): number | null {
-  if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) return raw
-  if (typeof raw === 'string' && /^0x[0-9a-f]+$/i.test(raw)) return Number.parseInt(raw, 16)
-  return null
-}
-
-function buildServerPaymasterCapability(chainId: number | null): Record<string, unknown> | null {
-  const { policyId, policyType, maxUsdc6 } = getServerPolicyConfig()
-  if (!policyId) return null
-  if (policyType === 'erc20' && chainId !== null) {
-    const tokenAddress = USDC_ADDRESS_BY_CHAIN_ID[chainId]
-    if (tokenAddress) {
-      return {
-        policyId,
-        erc20: {
-          tokenAddress,
-          maxTokenAmount: toHex(BigInt(maxUsdc6)),
-          postOpSettings: { autoApprove: true },
-        },
-      }
-    }
-  }
-  return { policyId }
-}
-
-function applyServerPaymasterPolicy(payload: JsonRpcBody): JsonRpcBody {
-  if (!PAYMASTER_INJECT_METHODS.has(payload.method) || !Array.isArray(payload.params)) return payload
-  const first = payload.params[0]
-  if (!first || typeof first !== 'object') return payload
-
-  const param = { ...(first as Record<string, unknown>) }
-  const existingCaps =
-    param.capabilities && typeof param.capabilities === 'object'
-      ? { ...(param.capabilities as Record<string, unknown>) }
-      : {}
-  delete existingCaps.paymasterService
-
-  const paymasterService = buildServerPaymasterCapability(parseChainId(param.chainId))
-  if (paymasterService) {
-    existingCaps.paymasterService = paymasterService
-  }
-  param.capabilities = existingCaps
-  return { ...payload, params: [param, ...payload.params.slice(1)] }
 }
 
 function parseTarget(request: Request): ProxyTarget | null {
@@ -214,7 +142,7 @@ async function handleWalletProxy(request: Request, body: JsonRpcBody): Promise<R
   const apiKey = getServerAlchemyKey()
   if (!apiKey) return jsonError('Alchemy RPC is not configured', 503)
 
-  const patched = applyServerPaymasterPolicy(body)
+  const patched = applyServerPaymasterPolicy(body, verified.linkedWalletAddresses)
   const upstream = await forwardJsonRpc(
     'https://api.g.alchemy.com/v2',
     patched,
