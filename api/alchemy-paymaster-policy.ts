@@ -9,7 +9,7 @@ import { USDC_ADDRESS_BY_CHAIN_ID } from './_usdc-by-chain-id.js'
 const DEFAULT_MAX_GAS_USDC6 = 1_000_000
 
 /** Wallet JSON-RPC methods that apply from→linked-SMA binding before paymaster injection. */
-export const PAYMASTER_FROM_BOUND_METHODS = new Set([
+const PAYMASTER_FROM_BOUND_METHODS = new Set([
   'wallet_prepareCalls',
   'wallet_requestQuote_v0',
 ])

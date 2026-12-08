@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -22,7 +23,8 @@ import {
   type SmartWalletClient as AlchemySmartWalletClient,
 } from '@alchemy/wallet-apis'
 import { DefaultAddress, predictModularAccountV2Address } from '@alchemy/smart-accounts'
-import { swapActions, type SwapActions } from '@alchemy/wallet-apis/experimental'
+import type { SwapActions } from '@alchemy/wallet-apis/experimental'
+import { bindSwapActionsToSmartAccount } from '@/hooks/smart-wallet-swap-quote'
 import {
   createWalletClient,
   custom,
@@ -108,6 +110,8 @@ function WalletContextInner({ children }: { children: ReactNode }) {
   const signerAddress =
     authenticated && activeWallet ? (activeWallet.address as Address) : undefined
 
+  const smartAccountAddressRef = useRef<Address | undefined>(undefined)
+
   useEffect(() => {
     let cancelled = false
     async function syncWalletClient() {
@@ -164,11 +168,18 @@ function WalletContextInner({ children }: { children: ReactNode }) {
       }),
       chain,
       signer: walletClient as never,
-    }).extend(swapActions) as SmartWalletClient
+    })
+      .extend((client) =>
+        bindSwapActionsToSmartAccount(client, () => smartAccountAddressRef.current),
+      ) as SmartWalletClient
   }, [walletClient, chain, signerAddress, getAccessToken])
 
   const smartAccountAddress =
     provisionedAccount?.client === smartWalletClient ? provisionedAccount.address : undefined
+
+  useEffect(() => {
+    smartAccountAddressRef.current = smartAccountAddress
+  }, [smartAccountAddress])
 
   useEffect(() => {
     if (!smartWalletClient || !signerAddress) {
