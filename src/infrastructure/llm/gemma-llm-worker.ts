@@ -17,6 +17,7 @@ import {
   StoppingCriteriaList,
   env,
 } from '@huggingface/transformers'
+import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
 import type { LlmWorkerRequest } from './worker-protocol'
 
 const MODEL_ID = 'onnx-community/gemma-4-E4B-it-ONNX'
@@ -25,6 +26,7 @@ const MODEL_ID = 'onnx-community/gemma-4-E4B-it-ONNX'
 // the weights serves both features.
 env.useBrowserCache = true
 env.allowLocalModels = false
+configureTransformersOrtWasmPaths(env)
 
 // transformers.js model/tokenizer types are complex internals that aren't
 // exported for external use, so `any` is the pragmatic choice here.

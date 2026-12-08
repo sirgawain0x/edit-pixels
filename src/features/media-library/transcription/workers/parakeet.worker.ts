@@ -3,7 +3,7 @@ import type { MainThreadMessage, PCMChunk, TranscriptWord, WhisperWorkerMessage 
 import { createLogger } from '@/shared/logging/logger'
 import { getChunkStartProgress, transcribingProgressEvent } from '../lib/chunk-progress'
 import { fetchOnnxModelBytes, fetchOnnxModelText } from '@/shared/utils/onnx-model-cache'
-import { ORT_WASM_PUBLIC_BASE_PATH } from '@/shared/utils/ort-wasm-path'
+import { applyOrtWebModuleWasmPaths } from '@/lib/ort-wasm-paths'
 
 // Parakeet TDT 0.6B v3 (NVIDIA, CC-BY-4.0) on-device ASR. Clean-room ORT-web pipeline
 // (nemo128 log-mel preprocessor -> FastConformer encoder -> token-and-duration greedy
@@ -124,7 +124,7 @@ self.onmessage = async (event: MessageEvent) => {
 function getOrt(): Promise<OrtModule> {
   if (!ortPromise) {
     ortPromise = import('onnxruntime-web').then((module) => {
-      module.env.wasm.wasmPaths = ORT_WASM_PUBLIC_BASE_PATH
+      applyOrtWebModuleWasmPaths(module)
       module.env.wasm.numThreads = 1
       return module
     })

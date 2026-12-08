@@ -22,6 +22,7 @@ import {
   RawImage,
   env,
 } from '@huggingface/transformers'
+import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
 import {
   LFM_SCENE_CAPTION_PROMPT,
   parseSceneCaptionResponse,
@@ -32,6 +33,7 @@ const MODEL_ID = 'LiquidAI/LFM2.5-VL-450M-ONNX'
 // Configure transformers.js for browser worker context
 env.useBrowserCache = true
 env.allowLocalModels = false
+configureTransformersOrtWasmPaths(env)
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let processor: any = null

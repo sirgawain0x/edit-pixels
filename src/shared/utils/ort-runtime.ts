@@ -1,7 +1,7 @@
 /**
  * Lazy, once-per-realm bootstrap of onnxruntime-web.
  *
- * The wasm binaries are served from same-origin `/vendor/onnxruntime-web/dist/` synced from the
+ * The wasm binaries are served from same-origin `/vendor/ort/<version>/` synced from the
  * exact dev build in `package.json` — a
  * mismatch between the JS glue and the wasm is a silent, confusing failure, so the two move
  * together. `numThreads = 1` because every model we run is already GPU-bound on the WebGPU EP,
@@ -11,7 +11,7 @@
  * bundle gets its own module instance and therefore its own single initialization.
  */
 
-import { ORT_WASM_PUBLIC_BASE_PATH } from './ort-wasm-path'
+import { applyOrtWebModuleWasmPaths } from '@/lib/ort-wasm-paths'
 
 export type OrtModule = typeof import('onnxruntime-web')
 export type OrtSession = Awaited<ReturnType<OrtModule['InferenceSession']['create']>>
@@ -21,7 +21,7 @@ let ortPromise: Promise<OrtModule> | null = null
 export function getOrt(): Promise<OrtModule> {
   if (!ortPromise) {
     ortPromise = import('onnxruntime-web').then((module) => {
-      module.env.wasm.wasmPaths = ORT_WASM_PUBLIC_BASE_PATH
+      applyOrtWebModuleWasmPaths(module)
       module.env.wasm.numThreads = 1
       return module
     })

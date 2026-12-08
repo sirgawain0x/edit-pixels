@@ -123,7 +123,7 @@ describe('local-model-cache', () => {
             new Response(new Uint8Array(21), {
               headers: { 'content-length': '21' },
             }),
-          'https://example.test/vendor/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm':
+          'https://example.test/vendor/ort/1.31.0-dev.20260914-8d85527a0/ort-wasm-simd-threaded.wasm':
             new Response(new Uint8Array(7), {
               headers: { 'content-length': '7' },
             }),

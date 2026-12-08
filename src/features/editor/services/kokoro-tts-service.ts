@@ -326,7 +326,11 @@ class KokoroTtsService {
 
   private getModule(): Promise<KokoroTtsModule> {
     if (!this.modulePromise) {
-      this.modulePromise = import('kokoro-js')
+      this.modulePromise = import('kokoro-js').then(async (module) => {
+        const { configureKokoroOrtWasmPaths } = await import('@/lib/ort-wasm-paths')
+        configureKokoroOrtWasmPaths(module.env)
+        return module
+      })
     }
 
     return this.modulePromise

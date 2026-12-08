@@ -35,11 +35,13 @@ import {
   type Processor,
   type PreTrainedModel,
 } from '@huggingface/transformers'
+import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
 
 const MODEL_ID = 'Xenova/clip-vit-base-patch32'
 
 env.useBrowserCache = true
 env.allowLocalModels = false
+configureTransformersOrtWasmPaths(env)
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- transformers.js
    tensor types vary by version; the worker stays schema-stable. */

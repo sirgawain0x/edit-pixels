@@ -95,9 +95,11 @@ class MusicgenService {
 
   private getModule(): Promise<TransformersModule> {
     if (!this.modulePromise) {
-      this.modulePromise = import('@huggingface/transformers').then((module) => {
+      this.modulePromise = import('@huggingface/transformers').then(async (module) => {
         module.env.useBrowserCache = true
         module.env.allowLocalModels = false
+        const { configureTransformersOrtWasmPaths } = await import('@/lib/ort-wasm-paths')
+        configureTransformersOrtWasmPaths(module.env)
         return module
       })
     }

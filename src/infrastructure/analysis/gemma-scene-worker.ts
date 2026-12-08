@@ -20,12 +20,14 @@ import {
   RawImage,
   env,
 } from '@huggingface/transformers'
+import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
 
 const MODEL_ID = 'onnx-community/gemma-4-E4B-it-ONNX'
 
 // Configure transformers.js for browser worker context
 env.useBrowserCache = true
 env.allowLocalModels = false
+configureTransformersOrtWasmPaths(env)
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let processor: any = null

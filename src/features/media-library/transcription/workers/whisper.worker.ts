@@ -16,7 +16,7 @@ import { joinTranscriptWords } from '@/shared/utils/transcript-text'
 import { resolveWhisperWordTimings, type RawWhisperWord } from '../lib/whisper-word-timings'
 import { getWhisperWebGpuBatchSize } from '../lib/whisper-runtime-options'
 import { pipeline, env } from '@huggingface/transformers'
-import { ORT_WASM_PUBLIC_BASE_PATH } from '@/shared/utils/ort-wasm-path'
+import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
 
 const logger = createLogger('TranscriptionWorker')
 
@@ -122,10 +122,7 @@ async function initPipeline(modelId: string, quantization: QuantizationType): Pr
   try {
     env.useBrowserCache = true
     env.allowLocalModels = false
-    const onnxWasm = env.backends.onnx.wasm
-    if (onnxWasm) {
-      onnxWasm.wasmPaths = ORT_WASM_PUBLIC_BASE_PATH
-    }
+    configureTransformersOrtWasmPaths(env)
 
     if (asrPipeline && currentModelId !== modelId) {
       const disposable = asrPipeline as ASRPipeline & { dispose?: () => Promise<void> | void }
