@@ -7,8 +7,9 @@
  * - `target=base` | `target=arbitrum`: allowlisted read-only chain RPC with public RPC fallback.
  */
 
-import { toHex } from 'viem'
+import { getAddress, toHex } from 'viem'
 import { arbitrum, base } from 'viem/chains'
+import { predictPixelsSmartAccountForSigner } from './_pixels-smart-account.js'
 import { checkPixelsRateLimits } from './_rate-limit.js'
 import { USDC_ADDRESS_BY_CHAIN_ID } from './_usdc-by-chain-id.js'
 import { getBearerToken, verifyPrivyAccessToken } from './_wallet-auth.js'
@@ -123,7 +124,31 @@ function buildServerPaymasterCapability(chainId: number | null): Record<string, 
   return { policyId }
 }
 
-function applyServerPaymasterPolicy(payload: JsonRpcBody): JsonRpcBody {
+function parsePrepareCallsFrom(param: Record<string, unknown>): `0x${string}` | null {
+  const raw = param.from
+  if (typeof raw !== 'string' || !raw.startsWith('0x')) return null
+  try {
+    return getAddress(raw)
+  } catch {
+    return null
+  }
+}
+
+function callerOwnsPrepareCallsFrom(
+  param: Record<string, unknown>,
+  verifiedSignerAddress: string,
+): boolean {
+  const from = parsePrepareCallsFrom(param)
+  if (!from) return false
+  const expected = predictPixelsSmartAccountForSigner(verifiedSignerAddress)
+  return from.toLowerCase() === expected.toLowerCase()
+}
+
+/** Strip client paymaster capabilities; optionally inject the server policy when authorized. */
+function applyServerPaymasterPolicy(
+  payload: JsonRpcBody,
+  verifiedSignerAddress?: string,
+): JsonRpcBody {
   if (payload.method !== 'wallet_prepareCalls' || !Array.isArray(payload.params)) return payload
   const first = payload.params[0]
   if (!first || typeof first !== 'object') return payload
@@ -135,11 +160,22 @@ function applyServerPaymasterPolicy(payload: JsonRpcBody): JsonRpcBody {
       : {}
   delete existingCaps.paymasterService
 
-  const paymasterService = buildServerPaymasterCapability(parseChainId(param.chainId))
-  if (paymasterService) {
-    existingCaps.paymasterService = paymasterService
+  const maySponsor =
+    verifiedSignerAddress &&
+    callerOwnsPrepareCallsFrom(param, verifiedSignerAddress)
+
+  if (maySponsor) {
+    const paymasterService = buildServerPaymasterCapability(parseChainId(param.chainId))
+    if (paymasterService) {
+      existingCaps.paymasterService = paymasterService
+    }
   }
-  param.capabilities = existingCaps
+
+  if (Object.keys(existingCaps).length > 0) {
+    param.capabilities = existingCaps
+  } else {
+    delete param.capabilities
+  }
   return { ...payload, params: [param, ...payload.params.slice(1)] }
 }
 
@@ -212,7 +248,7 @@ async function handleWalletProxy(request: Request, body: JsonRpcBody): Promise<R
   const apiKey = getServerAlchemyKey()
   if (!apiKey) return jsonError('Alchemy RPC is not configured', 503)
 
-  const patched = applyServerPaymasterPolicy(body)
+  const patched = applyServerPaymasterPolicy(body, verified.address)
   const upstream = await forwardJsonRpc(
     'https://api.g.alchemy.com/v2',
     patched,
