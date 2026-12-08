@@ -6,6 +6,7 @@ import {
 } from '@/shared/state/local-inference'
 import { validateTtsGenerateRequest } from './tts-generate-validation'
 import { fetchOnnxModelBytes, fetchOnnxModelJson } from '@/shared/utils/onnx-model-cache'
+import { ORT_WASM_PUBLIC_BASE_PATH } from '@/shared/utils/ort-wasm-path'
 
 const logger = createLogger('SupertonicTtsService')
 
@@ -72,8 +73,6 @@ const ESTIMATED_BYTES = 398_000_000
 const MODEL_BASE_URL = 'https://huggingface.co/spaces/Supertone/supertonic-3/resolve/main/assets'
 const ONNX_BASE_URL = `${MODEL_BASE_URL}/onnx`
 const VOICE_STYLE_BASE_URL = `${MODEL_BASE_URL}/voice_styles`
-const ORT_WASM_PATH =
-  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.26.0-dev.20260410-5e55544225/dist/'
 const DEFAULT_TOTAL_STEPS = 8
 const MAX_CHARS_PER_SEGMENT = 300
 const MAX_CJK_CHARS_PER_SEGMENT = 120
@@ -538,7 +537,7 @@ class SupertonicTtsService {
   private getOrt(): Promise<OrtModule> {
     if (!this.ortPromise) {
       this.ortPromise = import('onnxruntime-web').then((module) => {
-        module.env.wasm.wasmPaths = ORT_WASM_PATH
+        module.env.wasm.wasmPaths = ORT_WASM_PUBLIC_BASE_PATH
         module.env.wasm.numThreads = 1
         return module
       })

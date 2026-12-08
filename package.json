@@ -56,8 +56,9 @@
     "changelog:append": "node scripts/changelog-append.mjs",
     "changelog:rollup": "node scripts/changelog-rollup.mjs",
     "sync:live-looks-assets": "node scripts/sync-live-looks-mediapipe-assets.mjs",
-    "prebuild": "npm run sync:live-looks-assets",
-    "postinstall": "node scripts/sync-live-looks-mediapipe-assets.mjs",
+    "sync:onnxruntime-web-assets": "node scripts/sync-onnxruntime-web-assets.mjs",
+    "prebuild": "npm run sync:live-looks-assets && npm run sync:onnxruntime-web-assets",
+    "postinstall": "node scripts/sync-live-looks-mediapipe-assets.mjs && node scripts/sync-onnxruntime-web-assets.mjs",
     "prepare": "vp config"
   },
   "dependencies": {
