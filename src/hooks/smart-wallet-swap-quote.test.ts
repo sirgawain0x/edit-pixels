@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
 import type { Address } from 'viem'
+import { boundSmartAccountAddress } from '@/context/bound-smart-account-address'
 import { bindSwapActionsToSmartAccount } from './smart-wallet-swap-quote'
 
 const SMART_ACCOUNT = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as Address
@@ -54,6 +55,18 @@ describe('bindSwapActionsToSmartAccount', () => {
     )
     expect((requests[1]?.params[0] as { from?: string }).from?.toLowerCase()).toBe(
       SMART_ACCOUNT_B.toLowerCase(),
+    )
+  })
+
+  it('rejects swap quotes when the guarded address is undefined during a client swap', async () => {
+    const { client } = createCapturingWalletClient()
+    const oldCore = { id: 'old' }
+    const newCore = { id: 'new' }
+    const guarded = boundSmartAccountAddress({ client: oldCore, address: SMART_ACCOUNT }, newCore)
+    expect(guarded).toBeUndefined()
+    const actions = bindSwapActionsToSmartAccount(client, guarded)
+    await expect(actions.requestQuoteV0(quoteParams)).rejects.toThrow(
+      'Smart account not provisioned yet',
     )
   })
 
