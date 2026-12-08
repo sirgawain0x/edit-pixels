@@ -28,15 +28,25 @@ export type McpCheckoutActionDeps = {
   getCallsStatus: CheckoutGetCallsStatus | null
 }
 
-async function confirmMcpCheckoutPayment(
+/** Verify / resume confirm: call-id resolution needs the wallet client; stored txHash does not. */
+export async function mcpCheckoutConfirmPayment(
   deps: McpCheckoutDeps,
   payment: PendingCheckoutPayment,
   pendingStore: CheckoutPendingStore,
   wallet: PaymentWallet | undefined,
-  getCallsStatus: CheckoutGetCallsStatus,
+  getCallsStatus: CheckoutGetCallsStatus | null,
   setResult: (result: McpCheckoutQuoteResult) => void,
-) {
-  const confirmed = await resolvePaymentForCheckoutApi(payment, getCallsStatus, pendingStore)
+): Promise<void> {
+  if (!payment.txHash && !getCallsStatus) {
+    throw new Error('Smart wallet not ready')
+  }
+  const getStatus: CheckoutGetCallsStatus =
+    getCallsStatus ??
+    (async () => {
+      throw new Error('Smart wallet not ready')
+    })
+
+  const confirmed = await resolvePaymentForCheckoutApi(payment, getStatus, pendingStore)
   const next = await deps.requestCheckout({ payment: confirmed, wallet })
   if (next.status !== 'funded') {
     throw new Error('The transfer has not been applied. Retry verification.')
@@ -93,10 +103,8 @@ export function bindMcpCheckoutActions(input: McpCheckoutActionDeps) {
     }
   }
 
-  const confirm = (payment: PendingCheckoutPayment) => {
-    if (!getCallsStatus) throw new Error('Smart wallet not ready')
-    return confirmMcpCheckoutPayment(deps, payment, pendingStore, wallet, getCallsStatus, setResult)
-  }
+  const confirm = (payment: PendingCheckoutPayment) =>
+    mcpCheckoutConfirmPayment(deps, payment, pendingStore, wallet, getCallsStatus, setResult)
 
   return {
     pay: () =>
