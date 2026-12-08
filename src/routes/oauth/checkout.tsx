@@ -8,6 +8,14 @@ import { USDC_BASE_ADDRESS, USDC_DECIMALS } from '@/config/metoken'
 import { useWalletContext } from '@/context/wallet-context'
 import { useSmartWalletOps, type SmartWalletOp } from '@/hooks/use-smart-wallet-ops'
 import { useUsdcBalance } from '@/hooks/use-usdc-balance'
+import {
+  hasCheckoutPaymentPending,
+  payCheckoutUsdcTransfer,
+  readStoredCheckoutPayment,
+  resolveCheckoutPaymentTxHash,
+  type ConfirmedCheckoutPayment,
+  type PendingCheckoutPayment,
+} from '@/routes/oauth/checkout-payment'
 
 export const Route = createFileRoute('/oauth/checkout')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -38,12 +46,6 @@ type CheckoutResult =
       treasury: `0x${string}`
     }
 
-interface PendingPayment {
-  txHash: string
-  signer: string
-  payer: string
-}
-
 const checkoutErrors: Record<string, string> = {
   checkout_not_found: 'This quote is unavailable for the signed-in account.',
   quote_expired: 'This quote has expired. Ask your AI app for a new quote.',
@@ -56,7 +58,7 @@ const checkoutErrors: Record<string, string> = {
   payment_outside_quote_window: 'The transfer was mined outside its quote window.',
 }
 
-type PaymentWallet = Pick<PendingPayment, 'signer' | 'payer'>
+type PaymentWallet = Pick<PendingCheckoutPayment, 'signer' | 'payer'>
 type CheckoutPrice = Extract<CheckoutResult, { status: 'payment_required' }>
 
 function buildUsdcTransferOp(amountUsdc6: bigint, recipient: Address): SmartWalletOp {
@@ -87,7 +89,7 @@ function checkoutErrorMessage(status: number, code?: string): string {
 async function requestCheckout(
   quoteId: string,
   getAccessToken: () => Promise<string | null>,
-  details: { payment?: PendingPayment; wallet?: PaymentWallet },
+  details: { payment?: ConfirmedCheckoutPayment; wallet?: PaymentWallet },
 ): Promise<CheckoutResult> {
   const token = await getAccessToken()
   if (!token) throw new Error('Sign in to load this checkout.')
@@ -103,9 +105,9 @@ async function requestCheckout(
   throw new Error(checkoutErrorMessage(response.status, data.error))
 }
 
-function readPendingPayment(key: string): PendingPayment | null {
+function readPendingPayment(key: string): PendingCheckoutPayment | null {
   try {
-    return JSON.parse(localStorage.getItem(key) ?? 'null') as PendingPayment | null
+    return readStoredCheckoutPayment(localStorage.getItem(key))
   } catch {
     return null
   }
@@ -164,7 +166,7 @@ async function resolvePayablePrice(
 }
 
 function useCheckout(quoteId: string, userId: string) {
-  const { account, signerAddress, getAccessToken } = useWalletContext()
+  const { account, signerAddress, getAccessToken, smartWalletClient } = useWalletContext()
   const { sendOps, ready } = useSmartWalletOps()
   const { balance: usdcBalanceStr } = useUsdcBalance(base, account)
   const balanceUsdc6 = parseUsdcBalanceToUsdc6(usdcBalanceStr)
@@ -193,8 +195,26 @@ function useCheckout(quoteId: string, userId: string) {
     }
   }
 
-  async function confirmPayment(payment: PendingPayment) {
-    const next = await requestCheckout(quoteId, getAccessToken, { payment })
+  function rememberPending(payment: PendingCheckoutPayment) {
+    setPending(payment)
+    localStorage.setItem(storageKey, JSON.stringify(payment))
+  }
+
+  async function paymentReadyForServer(
+    payment: PendingCheckoutPayment,
+  ): Promise<ConfirmedCheckoutPayment> {
+    if (payment.txHash) return payment as ConfirmedCheckoutPayment
+    if (!smartWalletClient) throw new Error('Smart wallet not ready')
+    const resolved = await resolveCheckoutPaymentTxHash(payment, (callId) =>
+      smartWalletClient.getCallsStatus({ id: callId }),
+    )
+    rememberPending(resolved)
+    return resolved
+  }
+
+  async function confirmPayment(payment: PendingCheckoutPayment) {
+    const confirmed = await paymentReadyForServer(payment)
+    const next = await requestCheckout(quoteId, getAccessToken, { payment: confirmed })
     if (next.status !== 'funded') {
       throw new Error('The transfer has not been applied. Retry verification.')
     }
@@ -204,14 +224,14 @@ function useCheckout(quoteId: string, userId: string) {
   }
 
   async function transfer(paymentWallet: PaymentWallet, reviewedPrice: CheckoutPrice) {
-    // Make sure retry storage is available before asking the wallet to transfer funds.
-    localStorage.setItem(storageKey, 'null')
-    const { txHash } = await sendOps([
-      buildUsdcTransferOp(BigInt(reviewedPrice.quotedUsdc6), reviewedPrice.treasury),
-    ])
-    const payment = { ...paymentWallet, txHash }
-    setPending(payment)
-    localStorage.setItem(storageKey, JSON.stringify(payment))
+    const payment = await payCheckoutUsdcTransfer({
+      paymentWallet,
+      buildOp: () =>
+        buildUsdcTransferOp(BigInt(reviewedPrice.quotedUsdc6), reviewedPrice.treasury),
+      sendOps,
+      onSubmitted: rememberPending,
+    })
+    rememberPending(payment)
     await confirmPayment(payment)
   }
 
@@ -224,21 +244,21 @@ function useCheckout(quoteId: string, userId: string) {
 
   async function pay() {
     const previous = pending ?? readPendingPayment(storageKey)
-    if (!previous) return payReviewedPrice()
+    if (!hasCheckoutPaymentPending(previous)) return payReviewedPrice()
     setPending(previous)
     await confirmPayment(previous)
   }
 
   return {
     result,
-    pending,
+    pending: hasCheckoutPaymentPending(pending) ? pending : null,
     busy,
     error,
     price,
     balanceUsdc6,
     canSend: Boolean(wallet && ready),
     pay: () => run(pay),
-    verify: (payment: PendingPayment) => run(() => confirmPayment(payment)),
+    verify: (payment: PendingCheckoutPayment) => run(() => confirmPayment(payment)),
     showPrice: () => run(async () => setResult(await fetchPrice())),
   }
 }
@@ -298,10 +318,19 @@ function priceButtonLabel(canSend: boolean, hasPrice: boolean): string {
 function CheckoutActions({ checkout }: { checkout: ReturnType<typeof useCheckout> }) {
   const { pending, busy, price, canSend } = checkout
   if (pending) {
+    const awaitingConfirmation = !pending.txHash && Boolean(pending.callId)
     return (
-      <Button disabled={busy} onClick={() => void checkout.verify(pending)}>
-        Verify existing payment
-      </Button>
+      <>
+        {awaitingConfirmation && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Payment submitted — waiting for Base confirmation. Use verify below instead of paying
+            again.
+          </p>
+        )}
+        <Button disabled={busy} onClick={() => void checkout.verify(pending)}>
+          Verify existing payment
+        </Button>
+      </>
     )
   }
   return (

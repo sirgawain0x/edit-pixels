@@ -3,6 +3,7 @@ import type { Address, Hex } from 'viem'
 import { useWalletContext } from '@/context/wallet-context'
 import { buildGasPaymasterCapabilities } from '@/config/gas-sponsorship'
 import { createLogger } from '@/shared/logging/logger'
+import { primaryTxHashFromCallsStatus, txHashesFromCallsStatus } from '@/hooks/calls-status-tx-hash'
 
 const log = createLogger('smart-wallet-ops')
 
@@ -13,17 +14,24 @@ export interface SmartWalletOp {
 }
 
 export interface SendOpsResult {
+  /** wallet_sendPreparedCalls batch id; usable with wallet_getCallsStatus before mined. */
+  callId: string
   /** Mined transaction hash containing the user operation. */
   txHash: Hex
   /** All unique receipt tx hashes (batched calls may expose more than one). */
   txHashes: Hex[]
 }
 
+export interface SendOpsOptions {
+  /** Runs after the batch is submitted, before waiting for confirmation. */
+  onSubmitted?: (info: { callId: string }) => void
+}
+
 export function useSmartWalletOps() {
   const { smartWalletClient, chain, account } = useWalletContext()
 
   const sendOps = useCallback(
-    async (ops: SmartWalletOp[]): Promise<SendOpsResult> => {
+    async (ops: SmartWalletOp[], options?: SendOpsOptions): Promise<SendOpsResult> => {
       if (!smartWalletClient) throw new Error('Smart wallet not ready')
       if (!account) throw new Error('Smart account not provisioned yet')
 
@@ -53,20 +61,16 @@ export function useSmartWalletOps() {
       }
 
       const signed = await smartWalletClient.signPreparedCalls(prepared)
-      const { id } = await smartWalletClient.sendPreparedCalls(signed)
+      const { id: callId } = await smartWalletClient.sendPreparedCalls(signed)
+      options?.onSubmitted?.({ callId })
 
-      const status = await smartWalletClient.waitForCallsStatus({ id })
+      const status = await smartWalletClient.waitForCallsStatus({ id: callId })
       if (status.status !== 'success') {
         throw new Error(`Transaction failed (status ${String(status.statusCode)})`)
       }
-      const txHashes = [
-        ...new Set(
-          (status.receipts ?? []).map((r) => r.transactionHash).filter((h): h is Hex => Boolean(h)),
-        ),
-      ]
-      const txHash = txHashes[txHashes.length - 1]
+      const txHash = primaryTxHashFromCallsStatus(status)
       if (!txHash) throw new Error('Transaction confirmed without a receipt')
-      return { txHash, txHashes }
+      return { callId, txHash, txHashes: txHashesFromCallsStatus(status) }
     },
     [smartWalletClient, chain, account],
   )
