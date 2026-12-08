@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// fallow-ignore-file complexity
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -19,8 +20,8 @@ const ORT_HELPER_MARKERS = [
 ]
 
 const ALLOWLIST = new Set([
-  'src/lib/ort-wasm-paths.ts',
-  'src/lib/ort-wasm-manifest.ts',
+  'src/shared/utils/ort-wasm-paths.ts',
+  'src/shared/utils/ort-wasm-manifest.ts',
   'src/shared/utils/ort-runtime.ts',
 ])
 
@@ -53,55 +54,62 @@ function usesOnnxRuntimeWebValueImport(source) {
   )
 }
 
+/** @param {string} source */
+function cdnRuntimeUrlIssues(source) {
+  if (!CDN_RUNTIME_URL_PATTERN.test(source)) return []
+  return ['contains a runtime CDN wasm/mjs URL (jsdelivr, esm.sh, unpkg, or cdnjs)']
+}
+
+/** @param {string} relativePath @param {string} source */
+function ortHelperImportIssues(relativePath, source) {
+  const needsTransformers = usesTransformersRuntime(source)
+  const needsKokoro = usesKokoroRuntime(source)
+  const needsOrtWeb = usesOnnxRuntimeWebValueImport(source)
+  if (!needsTransformers && !needsKokoro && !needsOrtWeb) return []
+  if (ALLOWLIST.has(relativePath) || hasOrtHelperUsage(source)) return []
+
+  const packages = []
+  if (needsTransformers) packages.push('@huggingface/transformers')
+  if (needsKokoro) packages.push('kokoro-js')
+  if (needsOrtWeb) packages.push('onnxruntime-web')
+  return [
+    `imports ${packages.join(', ')} without using src/shared/utils/ort-wasm-paths helpers`,
+  ]
+}
+
 /** @param {string} filePath */
 function checkFile(filePath) {
   const relativePath = normalizePath(path.relative(ROOT, filePath))
   const source = fs.readFileSync(filePath, 'utf8')
-  /** @type {string[]} */
-  const issues = []
-
-  if (CDN_RUNTIME_URL_PATTERN.test(source)) {
-    issues.push('contains a runtime CDN wasm/mjs URL (jsdelivr, esm.sh, unpkg, or cdnjs)')
-  }
-
-  const needsTransformers = usesTransformersRuntime(source)
-  const needsKokoro = usesKokoroRuntime(source)
-  const needsOrtWeb = usesOnnxRuntimeWebValueImport(source)
-
-  if ((needsTransformers || needsKokoro || needsOrtWeb) && !ALLOWLIST.has(relativePath)) {
-    if (!hasOrtHelperUsage(source)) {
-      const packages = []
-      if (needsTransformers) packages.push('@huggingface/transformers')
-      if (needsKokoro) packages.push('kokoro-js')
-      if (needsOrtWeb) packages.push('onnxruntime-web')
-      issues.push(`imports ${packages.join(', ')} without using src/lib/ort-wasm-paths helpers`)
-    }
-  }
-
+  const issues = [...cdnRuntimeUrlIssues(source), ...ortHelperImportIssues(relativePath, source)]
   return issues.map((message) => ({ file: relativePath, message }))
 }
 
-function main() {
+/** @type {{ file: string, message: string }[]} */
+function collectViolations() {
   if (!fs.existsSync(SRC_DIR)) {
     console.error('[check-ort-wasm-cdn] src directory missing')
     process.exit(1)
   }
 
-  /** @type {{ file: string, message: string }[]} */
   const violations = []
   for (const file of collectSourceFiles(SRC_DIR)) {
     violations.push(...checkFile(file))
   }
-
-  if (violations.length > 0) {
-    console.error('[check-ort-wasm-cdn] Found violations:')
-    for (const violation of violations) {
-      console.error(`  - ${violation.file}: ${violation.message}`)
-    }
-    process.exit(1)
-  }
-
-  console.log('[check-ort-wasm-cdn] OK')
+  return violations
 }
 
-main()
+function reportViolations(violations) {
+  console.error('[check-ort-wasm-cdn] Found violations:')
+  for (const violation of violations) {
+    console.error(`  - ${violation.file}: ${violation.message}`)
+  }
+}
+
+const violations = collectViolations()
+if (violations.length > 0) {
+  reportViolations(violations)
+  process.exit(1)
+}
+
+console.log('[check-ort-wasm-cdn] OK')

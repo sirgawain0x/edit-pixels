@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// fallow-ignore-file complexity
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -6,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const VENDOR_ORT_ROOT = path.join(ROOT, 'public', 'vendor', 'ort')
-const MANIFEST_PATH = path.join(ROOT, 'src', 'lib', 'ort-wasm-manifest.ts')
+const MANIFEST_PATH = path.join(ROOT, 'src', 'shared', 'utils', 'ort-wasm-manifest.ts')
 
 /** Runtime-fetched ORT wasm backends and their glue modules. */
 const RUNTIME_FILE_PATTERN = /^(ort-wasm.*\.(wasm|mjs)|ort\.wasm\.min\.mjs)$/
@@ -45,46 +46,60 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'))
 }
 
+/** @param {string} nodeModulesDir @param {Map<string, string>} distByVersion */
+function registerOrtDistAtNodeModules(nodeModulesDir, distByVersion) {
+  const ortPackageJson = path.join(nodeModulesDir, 'onnxruntime-web', 'package.json')
+  if (!fs.existsSync(ortPackageJson)) return
+
+  const { version } = readJson(ortPackageJson)
+  const distDir = path.join(nodeModulesDir, 'onnxruntime-web', 'dist')
+  if (fs.existsSync(distDir)) {
+    distByVersion.set(version, distDir)
+  }
+}
+
+/** @param {string} pkgDir @param {Map<string, string>} distByVersion */
+function visitNestedNodeModules(pkgDir, distByVersion) {
+  const nested = path.join(pkgDir, 'node_modules')
+  if (fs.existsSync(nested)) {
+    visitNodeModules(nested, distByVersion)
+  }
+}
+
+/** @param {string} scopeDir @param {Map<string, string>} distByVersion */
+function visitScopedPackages(scopeDir, distByVersion) {
+  for (const scopedEntry of fs.readdirSync(scopeDir)) {
+    if (scopedEntry.startsWith('.')) continue
+    const scopedDir = path.join(scopeDir, scopedEntry)
+    if (!fs.statSync(scopedDir).isDirectory()) continue
+    visitNestedNodeModules(scopedDir, distByVersion)
+  }
+}
+
+/** @param {string} nodeModulesDir @param {Map<string, string>} distByVersion */
+function visitNodeModules(nodeModulesDir, distByVersion) {
+  if (!fs.existsSync(nodeModulesDir)) return
+
+  registerOrtDistAtNodeModules(nodeModulesDir, distByVersion)
+
+  for (const entry of fs.readdirSync(nodeModulesDir)) {
+    if (entry === 'onnxruntime-web' || entry.startsWith('.')) continue
+    const pkgDir = path.join(nodeModulesDir, entry)
+    if (!fs.statSync(pkgDir).isDirectory()) continue
+
+    if (entry.startsWith('@')) {
+      visitScopedPackages(pkgDir, distByVersion)
+      continue
+    }
+
+    visitNestedNodeModules(pkgDir, distByVersion)
+  }
+}
+
 function discoverOrtInstallationsByVersion() {
   /** @type {Map<string, string>} */
   const distByVersion = new Map()
-
-  const visitNodeModules = (nodeModulesDir) => {
-    if (!fs.existsSync(nodeModulesDir)) return
-
-    const ortPackageJson = path.join(nodeModulesDir, 'onnxruntime-web', 'package.json')
-    if (fs.existsSync(ortPackageJson)) {
-      const { version } = readJson(ortPackageJson)
-      const distDir = path.join(nodeModulesDir, 'onnxruntime-web', 'dist')
-      if (fs.existsSync(distDir)) {
-        distByVersion.set(version, distDir)
-      }
-    }
-
-    for (const entry of fs.readdirSync(nodeModulesDir)) {
-      if (entry === 'onnxruntime-web' || entry.startsWith('.')) continue
-      const pkgDir = path.join(nodeModulesDir, entry)
-      if (!fs.statSync(pkgDir).isDirectory()) continue
-
-      if (entry.startsWith('@')) {
-        for (const scopedEntry of fs.readdirSync(pkgDir)) {
-          if (scopedEntry.startsWith('.')) continue
-          const scopedDir = path.join(pkgDir, scopedEntry)
-          if (!fs.statSync(scopedDir).isDirectory()) continue
-          const nested = path.join(scopedDir, 'node_modules')
-          if (fs.existsSync(nested)) visitNodeModules(nested)
-        }
-        continue
-      }
-
-      const nested = path.join(pkgDir, 'node_modules')
-      if (fs.existsSync(nested)) {
-        visitNodeModules(nested)
-      }
-    }
-  }
-
-  visitNodeModules(path.join(ROOT, 'node_modules'))
+  visitNodeModules(path.join(ROOT, 'node_modules'), distByVersion)
   return distByVersion
 }
 

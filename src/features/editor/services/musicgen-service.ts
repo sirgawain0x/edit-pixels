@@ -98,7 +98,7 @@ class MusicgenService {
       this.modulePromise = import('@huggingface/transformers').then(async (module) => {
         module.env.useBrowserCache = true
         module.env.allowLocalModels = false
-        const { configureTransformersOrtWasmPaths } = await import('@/lib/ort-wasm-paths')
+        const { configureTransformersOrtWasmPaths } = await import('@/shared/utils/ort-wasm-paths')
         configureTransformersOrtWasmPaths(module.env)
         return module
       })

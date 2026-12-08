@@ -20,7 +20,7 @@ import {
   RawImage,
   env,
 } from '@huggingface/transformers'
-import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
+import { configureTransformersOrtWasmPaths } from '@/shared/utils/ort-wasm-paths'
 
 const MODEL_ID = 'onnx-community/gemma-4-E4B-it-ONNX'
 

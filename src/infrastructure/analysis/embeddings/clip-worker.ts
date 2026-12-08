@@ -35,7 +35,7 @@ import {
   type Processor,
   type PreTrainedModel,
 } from '@huggingface/transformers'
-import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
+import { configureTransformersOrtWasmPaths } from '@/shared/utils/ort-wasm-paths'
 
 const MODEL_ID = 'Xenova/clip-vit-base-patch32'
 

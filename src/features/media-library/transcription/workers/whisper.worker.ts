@@ -16,7 +16,7 @@ import { joinTranscriptWords } from '@/shared/utils/transcript-text'
 import { resolveWhisperWordTimings, type RawWhisperWord } from '../lib/whisper-word-timings'
 import { getWhisperWebGpuBatchSize } from '../lib/whisper-runtime-options'
 import { pipeline, env } from '@huggingface/transformers'
-import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
+import { configureTransformersOrtWasmPaths } from '@/shared/utils/ort-wasm-paths'
 
 const logger = createLogger('TranscriptionWorker')
 

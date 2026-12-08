@@ -3,7 +3,7 @@ import type { MainThreadMessage, PCMChunk, TranscriptWord, WhisperWorkerMessage 
 import { createLogger } from '@/shared/logging/logger'
 import { getChunkStartProgress, transcribingProgressEvent } from '../lib/chunk-progress'
 import { fetchOnnxModelBytes, fetchOnnxModelText } from '@/shared/utils/onnx-model-cache'
-import { applyOrtWebModuleWasmPaths } from '@/lib/ort-wasm-paths'
+import { applyOrtWebModuleWasmPaths } from '@/shared/utils/ort-wasm-paths'
 
 // Parakeet TDT 0.6B v3 (NVIDIA, CC-BY-4.0) on-device ASR. Clean-room ORT-web pipeline
 // (nemo128 log-mel preprocessor -> FastConformer encoder -> token-and-duration greedy

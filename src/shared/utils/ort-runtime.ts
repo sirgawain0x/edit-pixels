@@ -11,7 +11,7 @@
  * bundle gets its own module instance and therefore its own single initialization.
  */
 
-import { applyOrtWebModuleWasmPaths } from '@/lib/ort-wasm-paths'
+import { applyOrtWebModuleWasmPaths } from '@/shared/utils/ort-wasm-paths'
 
 export type OrtModule = typeof import('onnxruntime-web')
 export type OrtSession = Awaited<ReturnType<OrtModule['InferenceSession']['create']>>

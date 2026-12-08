@@ -16,7 +16,7 @@
  */
 
 import { pipeline, env, type FeatureExtractionPipeline } from '@huggingface/transformers'
-import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
+import { configureTransformersOrtWasmPaths } from '@/shared/utils/ort-wasm-paths'
 
 const MODEL_ID = 'Xenova/all-MiniLM-L6-v2'
 

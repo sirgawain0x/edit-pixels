@@ -12,7 +12,7 @@ import {
   InterruptableStoppingCriteria,
   TextStreamer,
 } from '@huggingface/transformers'
-import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
+import { configureTransformersOrtWasmPaths } from '@/shared/utils/ort-wasm-paths'
 import type { LocalGemmaWorkerRequest, LocalGemmaWorkerResponse } from './local-gemma-types'
 
 env.useBrowserCache = true

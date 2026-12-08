@@ -6,7 +6,7 @@ import {
 } from '@/shared/state/local-inference'
 import { validateTtsGenerateRequest } from './tts-generate-validation'
 import { fetchOnnxModelBytes, fetchOnnxModelJson } from '@/shared/utils/onnx-model-cache'
-import { applyOrtWebModuleWasmPaths } from '@/lib/ort-wasm-paths'
+import { applyOrtWebModuleWasmPaths } from '@/shared/utils/ort-wasm-paths'
 
 const logger = createLogger('SupertonicTtsService')
 

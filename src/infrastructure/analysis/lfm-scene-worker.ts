@@ -22,7 +22,7 @@ import {
   RawImage,
   env,
 } from '@huggingface/transformers'
-import { configureTransformersOrtWasmPaths } from '@/lib/ort-wasm-paths'
+import { configureTransformersOrtWasmPaths } from '@/shared/utils/ort-wasm-paths'
 import {
   LFM_SCENE_CAPTION_PROMPT,
   parseSceneCaptionResponse,
