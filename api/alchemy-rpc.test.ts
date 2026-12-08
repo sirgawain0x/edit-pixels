@@ -101,6 +101,79 @@ describe('POST /api/alchemy-rpc', () => {
     })
   })
 
+  it('injects server paymaster on wallet_requestQuote_v0 when from matches caller SMA', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { quote: {} } }), {
+        status: 200,
+      }),
+    )
+    const res = await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'wallet_requestQuote_v0',
+          params: [
+            {
+              from: SMART_ACCOUNT,
+              fromToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+              toToken: '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEee',
+              chainId: '0x2105',
+              capabilities: { paymasterService: { policyId: 'client-spoofed' } },
+            },
+          ],
+        }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const forwarded = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(forwarded.params[0].capabilities.paymasterService).toEqual({
+      policyId: 'server-policy-id',
+      erc20: {
+        tokenAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+        maxTokenAmount: '0xf4240',
+        postOpSettings: { autoApprove: true },
+      },
+    })
+  })
+
+  it('rejects sponsored swap quote when wallet_requestQuote_v0 from does not match caller SMA', async () => {
+    const otherSmartAccount = predictPixelsSmartAccountForSigner(
+      '0x4444444444444444444444444444444444444444',
+    )
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { quote: {} } }), {
+        status: 200,
+      }),
+    )
+    const res = await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'wallet_requestQuote_v0',
+          params: [
+            {
+              from: otherSmartAccount,
+              fromToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+              toToken: '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEee',
+              chainId: '0x2105',
+            },
+          ],
+        }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const forwarded = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(forwarded.params[0].capabilities?.paymasterService).toBeUndefined()
+  })
+
   it('injects paymaster when from matches the embedded wallet SMA even if an external wallet is listed first', async () => {
     const externalSigner = '0x2222222222222222222222222222222222222222'
     const embeddedSigner = '0x3333333333333333333333333333333333333333'

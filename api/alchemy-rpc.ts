@@ -3,7 +3,8 @@
  * Server-side Alchemy JSON-RPC proxy.
  * Keeps `ALCHEMY_API_KEY` and `ALCHEMY_POLICY_ID` private on the server:
  * - `target=wallet`: Privy-authenticated Alchemy Smart Wallet API proxy with server-side
- *   paymaster policy injection on `wallet_prepareCalls`.
+ *   paymaster policy injection on {@link PAYMASTER_FROM_BOUND_METHODS} with
+ *   `params[0].from` bound to the caller's linked signer smart accounts.
  * - `target=base` | `target=arbitrum`: allowlisted read-only chain RPC with public RPC fallback.
  */
 
@@ -11,6 +12,8 @@ import { arbitrum, base } from 'viem/chains'
 import { applyServerPaymasterPolicy } from './alchemy-paymaster-policy.js'
 import { checkPixelsRateLimits } from './_rate-limit.js'
 import { getBearerToken, verifyPrivyAccessToken } from './_wallet-auth.js'
+
+export { PAYMASTER_FROM_BOUND_METHODS } from './alchemy-paymaster-policy.js'
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
 const UPSTREAM_TIMEOUT_MS = 15_000

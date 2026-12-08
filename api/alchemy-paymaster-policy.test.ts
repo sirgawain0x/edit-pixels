@@ -106,9 +106,27 @@ describe('applyPaymasterToPrepareCallsParam', () => {
 })
 
 describe('applyServerPaymasterPolicy', () => {
-  it('no-ops non-prepareCalls methods', () => {
+  it('no-ops methods outside PAYMASTER_FROM_BOUND_METHODS', () => {
     const payload = { method: 'wallet_requestAccount', params: [] }
     expect(applyServerPaymasterPolicy(payload, [SIGNER])).toBe(payload)
+  })
+
+  it('applies the same from binding on wallet_requestQuote_v0', () => {
+    const payload = {
+      method: 'wallet_requestQuote_v0',
+      params: [
+        {
+          chainId: '0x2105',
+          from: SMART,
+          fromToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+          toToken: '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEee',
+        },
+      ],
+    }
+    const patched = applyServerPaymasterPolicy(payload, [SIGNER])
+    expect(patched.params?.[0]?.capabilities?.paymasterService).toMatchObject({
+      policyId: 'server-policy-id',
+    })
   })
 
   it('parses from via parsePrepareCallsFromAddress', () => {

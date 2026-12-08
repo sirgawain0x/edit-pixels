@@ -1,12 +1,18 @@
 /// <reference types="node" />
 /**
- * Server paymaster injection for `wallet_prepareCalls` (used by alchemy-rpc).
+ * Server paymaster injection for sponsored wallet RPC methods (used by alchemy-rpc).
  */
 import { getAddress, toHex } from 'viem'
 import { predictPixelsSmartAccountForSigner } from './_pixels-smart-account.js'
 import { USDC_ADDRESS_BY_CHAIN_ID } from './_usdc-by-chain-id.js'
 
 const DEFAULT_MAX_GAS_USDC6 = 1_000_000
+
+/** Wallet JSON-RPC methods that apply from→linked-SMA binding before paymaster injection. */
+export const PAYMASTER_FROM_BOUND_METHODS = new Set([
+  'wallet_prepareCalls',
+  'wallet_requestQuote_v0',
+])
 
 export interface JsonRpcPreparePayload {
   method: string
@@ -127,7 +133,9 @@ export function applyServerPaymasterPolicy(
   payload: JsonRpcPreparePayload,
   linkedSignerAddresses?: readonly string[],
 ): JsonRpcPreparePayload {
-  if (payload.method !== 'wallet_prepareCalls' || !Array.isArray(payload.params)) return payload
+  if (!PAYMASTER_FROM_BOUND_METHODS.has(payload.method) || !Array.isArray(payload.params)) {
+    return payload
+  }
   const first = payload.params[0]
   if (!first || typeof first !== 'object') return payload
 
