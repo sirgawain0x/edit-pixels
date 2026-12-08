@@ -49,6 +49,28 @@ function assertDirectiveSuperset(next: string, legacy: string): void {
 }
 
 describe('content security policy', () => {
+  it('allows Hugging Face Xet / CDN hosts for model downloads in production and preview/staging', () => {
+    const hfDownloadHosts = [
+      'https://*.hf.co',
+      'https://*.aws.cdn.hf.co',
+      'https://*.gcp.cdn.hf.co',
+      'https://*.xethub.hf.co',
+      'https://*.xethub-eu.hf.co',
+    ]
+    for (const policy of [
+      PRODUCTION_CONTENT_SECURITY_POLICY,
+      buildPreviewStagingContentSecurityPolicy(),
+    ]) {
+      const sources = directiveSources(policy, 'connect-src')
+      const huggingfaceIdx = sources.indexOf('https://*.huggingface.co')
+      expect(huggingfaceIdx).toBeGreaterThanOrEqual(0)
+      hfDownloadHosts.forEach((host, i) => {
+        expect(sources).toContain(host)
+        expect(sources.indexOf(host)).toBe(huggingfaceIdx + 1 + i)
+      })
+    }
+  })
+
   it('allows the LottieFiles asset CDN for previews and archive downloads', () => {
     const assetOrigin = 'https://assets-v2.lottiefiles.com'
     for (const policy of [
