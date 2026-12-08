@@ -62,7 +62,13 @@ export function useSmartWalletOps() {
 
       const signed = await smartWalletClient.signPreparedCalls(prepared)
       const { id: callId } = await smartWalletClient.sendPreparedCalls(signed)
-      options?.onSubmitted?.({ callId })
+      try {
+        options?.onSubmitted?.({ callId })
+      } catch (callbackError) {
+        log.warn('sendOps onSubmitted callback failed; continuing confirmation wait', {
+          error: String(callbackError),
+        })
+      }
 
       const status = await smartWalletClient.waitForCallsStatus({ id: callId })
       if (status.status !== 'success') {

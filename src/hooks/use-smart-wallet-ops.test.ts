@@ -80,4 +80,28 @@ describe('useSmartWalletOps', () => {
     expect(result).toEqual({ callId: 'call-batch-2', txHash: TX, txHashes: [TX] })
     expect(primaryTxHashFromCallsStatus({ status: 'success', receipts: [{ transactionHash: TX }] } as never)).toBe(TX)
   })
+
+  it('still waits for confirmation when onSubmitted throws', async () => {
+    const { sendOps } = useSmartWalletOps()
+    WALLET.prepareCalls.mockResolvedValue({ type: 'standard', calls: [] })
+    WALLET.signPreparedCalls.mockResolvedValue({})
+    WALLET.sendPreparedCalls.mockResolvedValue({ id: 'call-batch-3' })
+    WALLET.waitForCallsStatus.mockResolvedValue({
+      status: 'success',
+      statusCode: 200,
+      receipts: [{ transactionHash: TX }],
+    })
+
+    const result = await sendOps(
+      [{ target: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', data: '0x', value: 0n }],
+      {
+        onSubmitted: () => {
+          throw new Error('storage blew up')
+        },
+      },
+    )
+
+    expect(WALLET.waitForCallsStatus).toHaveBeenCalled()
+    expect(result.txHash).toBe(TX)
+  })
 })

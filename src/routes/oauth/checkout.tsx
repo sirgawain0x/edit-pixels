@@ -9,10 +9,12 @@ import { useWalletContext } from '@/context/wallet-context'
 import { useSmartWalletOps, type SmartWalletOp } from '@/hooks/use-smart-wallet-ops'
 import { useUsdcBalance } from '@/hooks/use-usdc-balance'
 import {
+  createCheckoutPendingStore,
   hasCheckoutPaymentPending,
   payCheckoutUsdcTransfer,
-  readStoredCheckoutPayment,
+  preflightCheckoutPaymentStorage,
   resolveCheckoutPaymentTxHash,
+  shouldClearCheckoutPendingOnError,
   type ConfirmedCheckoutPayment,
   type PendingCheckoutPayment,
 } from '@/routes/oauth/checkout-payment'
@@ -105,22 +107,6 @@ async function requestCheckout(
   throw new Error(checkoutErrorMessage(response.status, data.error))
 }
 
-function readPendingPayment(key: string): PendingCheckoutPayment | null {
-  try {
-    return readStoredCheckoutPayment(localStorage.getItem(key))
-  } catch {
-    return null
-  }
-}
-
-function clearPendingPayment(key: string) {
-  try {
-    localStorage.removeItem(key)
-  } catch {
-    // A retained receipt is safe to verify again.
-  }
-}
-
 function linkedWallet(payer?: string | null, signer?: string | null): PaymentWallet | undefined {
   return payer && signer ? { payer, signer } : undefined
 }
@@ -172,7 +158,8 @@ function useCheckout(quoteId: string, userId: string) {
   const balanceUsdc6 = parseUsdcBalanceToUsdc6(usdcBalanceStr)
   const wallet = linkedWallet(account, signerAddress)
   const storageKey = `pixels:mcp-checkout-usdc:${userId}:${quoteId}`
-  const [pending, setPending] = useState(() => readPendingPayment(storageKey))
+  const [pendingStore] = useState(() => createCheckoutPendingStore(localStorage, storageKey))
+  const [pending, setPending] = useState(() => pendingStore.read())
   const [result, setResult] = useState<CheckoutResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -195,9 +182,18 @@ function useCheckout(quoteId: string, userId: string) {
     }
   }
 
+  function forgetPending() {
+    pendingStore.clear()
+    setPending(null)
+  }
+
   function rememberPending(payment: PendingCheckoutPayment) {
+    pendingStore.remember(payment)
     setPending(payment)
-    localStorage.setItem(storageKey, JSON.stringify(payment))
+  }
+
+  function currentPending(): PendingCheckoutPayment | null {
+    return pending ?? pendingStore.read()
   }
 
   async function paymentReadyForServer(
@@ -205,11 +201,16 @@ function useCheckout(quoteId: string, userId: string) {
   ): Promise<ConfirmedCheckoutPayment> {
     if (payment.txHash) return payment as ConfirmedCheckoutPayment
     if (!smartWalletClient) throw new Error('Smart wallet not ready')
-    const resolved = await resolveCheckoutPaymentTxHash(payment, (callId) =>
-      smartWalletClient.getCallsStatus({ id: callId }),
-    )
-    rememberPending(resolved)
-    return resolved
+    try {
+      const resolved = await resolveCheckoutPaymentTxHash(payment, (callId) =>
+        smartWalletClient.getCallsStatus({ id: callId }),
+      )
+      rememberPending(resolved)
+      return resolved
+    } catch (error) {
+      if (shouldClearCheckoutPendingOnError(error)) forgetPending()
+      throw error
+    }
   }
 
   async function confirmPayment(payment: PendingCheckoutPayment) {
@@ -218,21 +219,26 @@ function useCheckout(quoteId: string, userId: string) {
     if (next.status !== 'funded') {
       throw new Error('The transfer has not been applied. Retry verification.')
     }
-    clearPendingPayment(storageKey)
-    setPending(null)
+    forgetPending()
     setResult(next)
   }
 
   async function transfer(paymentWallet: PaymentWallet, reviewedPrice: CheckoutPrice) {
-    const payment = await payCheckoutUsdcTransfer({
-      paymentWallet,
-      buildOp: () =>
-        buildUsdcTransferOp(BigInt(reviewedPrice.quotedUsdc6), reviewedPrice.treasury),
-      sendOps,
-      onSubmitted: rememberPending,
-    })
-    rememberPending(payment)
-    await confirmPayment(payment)
+    preflightCheckoutPaymentStorage(localStorage, storageKey)
+    try {
+      const payment = await payCheckoutUsdcTransfer({
+        paymentWallet,
+        buildOp: () =>
+          buildUsdcTransferOp(BigInt(reviewedPrice.quotedUsdc6), reviewedPrice.treasury),
+        sendOps,
+        onSubmitted: rememberPending,
+      })
+      rememberPending(payment)
+      await confirmPayment(payment)
+    } catch (error) {
+      if (shouldClearCheckoutPendingOnError(error)) forgetPending()
+      throw error
+    }
   }
 
   async function payReviewedPrice() {
@@ -243,15 +249,17 @@ function useCheckout(quoteId: string, userId: string) {
   }
 
   async function pay() {
-    const previous = pending ?? readPendingPayment(storageKey)
+    const previous = currentPending()
     if (!hasCheckoutPaymentPending(previous)) return payReviewedPrice()
     setPending(previous)
     await confirmPayment(previous)
   }
 
+  const displayedPending = currentPending()
+
   return {
     result,
-    pending: hasCheckoutPaymentPending(pending) ? pending : null,
+    pending: hasCheckoutPaymentPending(displayedPending) ? displayedPending : null,
     busy,
     error,
     price,

@@ -18,6 +18,42 @@ export type CheckoutSendOps = (
 
 export type CheckoutGetCallsStatus = (callId: string) => Promise<GetCallsStatusReturnType>
 
+export class CheckoutPaymentTerminalError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CheckoutPaymentTerminalError'
+  }
+}
+
+/** Definitive on-chain failure — user may pay again; not a retryable wait/RPC blip. */
+export function isTerminalCallsStatus(status: GetCallsStatusReturnType): boolean {
+  if (status.status === 'failure') return true
+  if (status.status === 'success' || status.status === 'pending' || status.status === undefined) {
+    return false
+  }
+  const code = status.statusCode
+  return code >= 400 && code < 600
+}
+
+export function isCheckoutPaymentTerminalError(error: unknown): error is CheckoutPaymentTerminalError {
+  return error instanceof CheckoutPaymentTerminalError
+}
+
+const TERMINAL_SEND_OPS = /^Transaction failed \(status (\d+)\)$/
+
+/** Terminal failure from sendOps wait (mined/reverted batch), not a transport timeout. */
+export function isTerminalSendOpsFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const match = error.message.match(TERMINAL_SEND_OPS)
+  if (!match) return false
+  const code = Number(match[1])
+  return code >= 400 && code < 600
+}
+
+export function shouldClearCheckoutPendingOnError(error: unknown): boolean {
+  return isCheckoutPaymentTerminalError(error) || isTerminalSendOpsFailure(error)
+}
+
 export function readStoredCheckoutPayment(raw: string | null): PendingCheckoutPayment | null {
   if (raw === null || raw === 'null') return null
   try {
@@ -36,6 +72,56 @@ export function hasCheckoutPaymentPending(
   return payment !== null
 }
 
+/** Proves localStorage is writable before submitting a sponsored transfer. */
+export function preflightCheckoutPaymentStorage(storage: Storage, key: string): void {
+  try {
+    const probe = `__pixels_checkout_preflight_${String(Date.now())}`
+    storage.setItem(key, probe)
+    if (storage.getItem(key) !== probe) {
+      throw new Error(
+        'Checkout could not save payment progress in this browser. Allow storage and try again.',
+      )
+    }
+    storage.removeItem(key)
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('could not save payment progress')) {
+      throw error
+    }
+    throw new Error(
+      'Checkout could not save payment progress in this browser. Allow storage and try again.',
+    )
+  }
+}
+
+export function createCheckoutPendingStore(storage: Storage, key: string) {
+  let session: PendingCheckoutPayment | null = readStoredCheckoutPayment(storage.getItem(key))
+
+  return {
+    read(): PendingCheckoutPayment | null {
+      return session ?? readStoredCheckoutPayment(storage.getItem(key))
+    },
+    remember(payment: PendingCheckoutPayment): void {
+      session = payment
+      try {
+        storage.setItem(key, JSON.stringify(payment))
+      } catch {
+        // Keep call id in this tab when persistence is blocked (private mode, quota).
+      }
+    },
+    clear(): void {
+      session = null
+      try {
+        storage.removeItem(key)
+      } catch {
+        // A retained receipt is safe to verify again when storage works.
+      }
+    },
+    sessionPayment(): PendingCheckoutPayment | null {
+      return session
+    },
+  }
+}
+
 export async function resolveCheckoutPaymentTxHash(
   payment: PendingCheckoutPayment,
   getCallsStatus: CheckoutGetCallsStatus,
@@ -51,8 +137,15 @@ export async function resolveCheckoutPaymentTxHash(
       'The transfer is not verified yet. Retry verification without paying again.',
     )
   }
+  if (isTerminalCallsStatus(status)) {
+    throw new CheckoutPaymentTerminalError(
+      `Transaction failed (status ${String(status.statusCode)})`,
+    )
+  }
   if (status.status !== 'success') {
-    throw new Error(`Transaction failed (status ${String(status.statusCode)})`)
+    throw new Error(
+      'The transfer is not verified yet. Retry verification without paying again.',
+    )
   }
 
   const txHash = primaryTxHashFromCallsStatus(status)
