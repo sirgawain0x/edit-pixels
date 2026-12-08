@@ -1,23 +1,17 @@
-import { useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { encodeFunctionData, parseAbi, parseUnits, type Address, type Hex } from 'viem'
-import { base } from 'viem/chains'
 import { PixelsLogo } from '@/components/brand/pixels-logo'
 import { Button } from '@/components/ui/button'
 import { USDC_BASE_ADDRESS, USDC_DECIMALS } from '@/config/metoken'
 import { useWalletContext } from '@/context/wallet-context'
-import { useSmartWalletOps, type SmartWalletOp } from '@/hooks/use-smart-wallet-ops'
-import { useUsdcBalance } from '@/hooks/use-usdc-balance'
+import type { SmartWalletOp } from '@/hooks/use-smart-wallet-ops'
 import {
-  createCheckoutPendingStore,
-  hasCheckoutPaymentPending,
-  payCheckoutUsdcTransfer,
-  preflightCheckoutPaymentStorage,
-  resolveCheckoutPaymentTxHash,
-  shouldClearCheckoutPendingOnError,
-  type ConfirmedCheckoutPayment,
-  type PendingCheckoutPayment,
-} from '@/routes/oauth/checkout-payment'
+  CheckoutActions,
+  CheckoutFeedback,
+  QuoteSummary,
+} from '@/routes/oauth/checkout-payment-panel'
+import type { ConfirmedCheckoutPayment, PendingCheckoutPayment } from '@/routes/oauth/checkout-payment'
+import { useMcpCheckout } from '@/routes/oauth/use-mcp-checkout'
 
 export const Route = createFileRoute('/oauth/checkout')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -63,6 +57,8 @@ const checkoutErrors: Record<string, string> = {
 type PaymentWallet = Pick<PendingCheckoutPayment, 'signer' | 'payer'>
 type CheckoutPrice = Extract<CheckoutResult, { status: 'payment_required' }>
 
+type CheckoutPayableDisplay = Pick<CheckoutPrice, 'quotedUsdc6' | 'treasury'> & { status: 'payment_required' }
+
 function buildUsdcTransferOp(amountUsdc6: bigint, recipient: Address): SmartWalletOp {
   if (amountUsdc6 <= 0n) {
     throw new Error('USDC payment amount must be positive')
@@ -72,15 +68,7 @@ function buildUsdcTransferOp(amountUsdc6: bigint, recipient: Address): SmartWall
     functionName: 'transfer',
     args: [recipient, amountUsdc6],
   }) as Hex
-  return {
-    target: USDC_BASE_ADDRESS,
-    data,
-    value: 0n,
-  }
-}
-
-function formatUsdc6(usdc6: number): string {
-  return `$${(usdc6 / 1_000_000).toFixed(2)} USDC`
+  return { target: USDC_BASE_ADDRESS, data, value: 0n }
 }
 
 function checkoutErrorMessage(status: number, code?: string): string {
@@ -107,10 +95,6 @@ async function requestCheckout(
   throw new Error(checkoutErrorMessage(response.status, data.error))
 }
 
-function linkedWallet(payer?: string | null, signer?: string | null): PaymentWallet | undefined {
-  return payer && signer ? { payer, signer } : undefined
-}
-
 async function checkoutLock(key: string, operation: () => Promise<void>): Promise<void> {
   await (navigator.locks ? navigator.locks.request(key, operation) : operation())
 }
@@ -128,15 +112,15 @@ function parseUsdcBalanceToUsdc6(balance: string | null): bigint | null {
   }
 }
 
-function priceDetailsChanged(displayed: CheckoutPrice, latest: CheckoutPrice): boolean {
+function priceDetailsChanged(displayed: CheckoutPayableDisplay, latest: CheckoutPayableDisplay): boolean {
   return (
     latest.quotedUsdc6 !== displayed.quotedUsdc6 ||
     latest.treasury.toLowerCase() !== displayed.treasury.toLowerCase()
   )
 }
 
-async function resolvePayablePrice(
-  displayed: CheckoutPrice,
+async function refreshPayableCheckoutPrice(
+  displayed: CheckoutPayableDisplay,
   refresh: () => Promise<CheckoutResult>,
   onPriceChange: (latest: CheckoutPrice) => void,
 ): Promise<CheckoutResult> {
@@ -151,212 +135,23 @@ async function resolvePayablePrice(
   return latest
 }
 
-function useCheckout(quoteId: string, userId: string) {
-  const { account, signerAddress, getAccessToken, smartWalletClient } = useWalletContext()
-  const { sendOps, ready } = useSmartWalletOps()
-  const { balance: usdcBalanceStr } = useUsdcBalance(base, account)
-  const balanceUsdc6 = parseUsdcBalanceToUsdc6(usdcBalanceStr)
-  const wallet = linkedWallet(account, signerAddress)
-  const storageKey = `pixels:mcp-checkout-usdc:${userId}:${quoteId}`
-  const [pendingStore] = useState(() => createCheckoutPendingStore(localStorage, storageKey))
-  const [pending, setPending] = useState(() => pendingStore.read())
-  const [result, setResult] = useState<CheckoutResult | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const inFlight = useRef(false)
-  const fetchPrice = () => requestCheckout(quoteId, getAccessToken, { wallet })
-  const price = result?.status === 'payment_required' ? result : null
-
-  async function run(operation: () => Promise<void>) {
-    if (inFlight.current) return
-    inFlight.current = true
-    setBusy(true)
-    setError(null)
-    try {
-      await checkoutLock(storageKey, operation)
-    } catch (failure) {
-      setError(errorText(failure))
-    } finally {
-      inFlight.current = false
-      setBusy(false)
-    }
-  }
-
-  function forgetPending() {
-    pendingStore.clear()
-    setPending(null)
-  }
-
-  function rememberPending(payment: PendingCheckoutPayment) {
-    pendingStore.remember(payment)
-    setPending(payment)
-  }
-
-  function currentPending(): PendingCheckoutPayment | null {
-    return pending ?? pendingStore.read()
-  }
-
-  async function paymentReadyForServer(
-    payment: PendingCheckoutPayment,
-  ): Promise<ConfirmedCheckoutPayment> {
-    if (payment.txHash) return payment as ConfirmedCheckoutPayment
-    if (!smartWalletClient) throw new Error('Smart wallet not ready')
-    try {
-      const resolved = await resolveCheckoutPaymentTxHash(payment, (callId) =>
-        smartWalletClient.getCallsStatus({ id: callId }),
-      )
-      rememberPending(resolved)
-      return resolved
-    } catch (error) {
-      if (shouldClearCheckoutPendingOnError(error)) forgetPending()
-      throw error
-    }
-  }
-
-  async function confirmPayment(payment: PendingCheckoutPayment) {
-    const confirmed = await paymentReadyForServer(payment)
-    const next = await requestCheckout(quoteId, getAccessToken, { payment: confirmed })
-    if (next.status !== 'funded') {
-      throw new Error('The transfer has not been applied. Retry verification.')
-    }
-    forgetPending()
-    setResult(next)
-  }
-
-  async function transfer(paymentWallet: PaymentWallet, reviewedPrice: CheckoutPrice) {
-    preflightCheckoutPaymentStorage(localStorage, storageKey)
-    try {
-      const payment = await payCheckoutUsdcTransfer({
-        paymentWallet,
-        buildOp: () =>
-          buildUsdcTransferOp(BigInt(reviewedPrice.quotedUsdc6), reviewedPrice.treasury),
-        sendOps,
-        onSubmitted: rememberPending,
-      })
-      rememberPending(payment)
-      await confirmPayment(payment)
-    } catch (error) {
-      if (shouldClearCheckoutPendingOnError(error)) forgetPending()
-      throw error
-    }
-  }
-
-  async function payReviewedPrice() {
-    if (!price || !wallet) return
-    const next = await resolvePayablePrice(price, fetchPrice, setResult)
-    setResult(next)
-    if (next.status === 'payment_required') await transfer(wallet, next)
-  }
-
-  async function pay() {
-    const previous = currentPending()
-    if (!hasCheckoutPaymentPending(previous)) return payReviewedPrice()
-    setPending(previous)
-    await confirmPayment(previous)
-  }
-
-  const displayedPending = currentPending()
-
-  return {
-    result,
-    pending: hasCheckoutPaymentPending(displayedPending) ? displayedPending : null,
-    busy,
-    error,
-    price,
-    balanceUsdc6,
-    canSend: Boolean(wallet && ready),
-    pay: () => run(pay),
-    verify: (payment: PendingCheckoutPayment) => run(() => confirmPayment(payment)),
-    showPrice: () => run(async () => setResult(await fetchPrice())),
-  }
-}
-
-function QuoteSummary({ price }: { price: CheckoutPrice }) {
-  return (
-    <div>
-      <p>
-        {price.tool === 'generate_video_clip' ? 'HD video clip' : 'Creative Director music video'}
-      </p>
-      <p className="break-all font-medium">{formatUsdc6(price.quotedUsdc6)}</p>
-      <p className="text-sm text-muted-foreground">Settles in USDC on Base</p>
-    </div>
-  )
-}
-
-function CheckoutFeedback({ error, busy }: { error: string | null; busy: boolean }) {
-  return (
-    <>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {busy && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Processing checkout…
-        </p>
-      )}
-    </>
-  )
-}
-
-function canAffordPrice(price: CheckoutPrice | null, balanceUsdc6: bigint | null): boolean {
-  if (!price || balanceUsdc6 === null) return true
-  return balanceUsdc6 >= BigInt(price.quotedUsdc6)
-}
-
-function PayButton({ checkout }: { checkout: ReturnType<typeof useCheckout> }) {
-  const { busy, canSend, price, balanceUsdc6 } = checkout
-  if (!price) return null
-  if (!canAffordPrice(price, balanceUsdc6)) {
-    return <p className="text-sm text-muted-foreground">Your wallet has insufficient USDC.</p>
-  }
-  return (
-    <Button disabled={busy || !canSend} onClick={() => void checkout.pay()}>
-      Pay with USDC
-    </Button>
-  )
-}
-
-function priceButtonLabel(canSend: boolean, hasPrice: boolean): string {
-  if (!canSend) return 'Loading wallet…'
-  return hasPrice ? 'Refresh price' : 'Show price'
-}
-
-function CheckoutActions({ checkout }: { checkout: ReturnType<typeof useCheckout> }) {
-  const { pending, busy, price, canSend } = checkout
-  if (pending) {
-    const awaitingConfirmation = !pending.txHash && Boolean(pending.callId)
-    return (
-      <>
-        {awaitingConfirmation && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Payment submitted — waiting for Base confirmation. Use verify below instead of paying
-            again.
-          </p>
-        )}
-        <Button disabled={busy} onClick={() => void checkout.verify(pending)}>
-          Verify existing payment
-        </Button>
-      </>
-    )
-  }
-  return (
-    <>
-      <PayButton checkout={checkout} />
-      <Button
-        variant={price ? 'outline' : 'default'}
-        disabled={busy || !canSend}
-        onClick={() => void checkout.showPrice()}
-      >
-        {priceButtonLabel(canSend, Boolean(price))}
-      </Button>
-    </>
-  )
-}
-
 function CheckoutPayment({ quoteId, userId }: { quoteId: string; userId: string }) {
-  const checkout = useCheckout(quoteId, userId)
+  const { getAccessToken } = useWalletContext()
+  const storageKey = `pixels:mcp-checkout-usdc:${userId}:${quoteId}`
+
+  const checkout = useMcpCheckout({
+    storageKey,
+    parseBalance: parseUsdcBalanceToUsdc6,
+    checkoutLock: (operation) => checkoutLock(storageKey, operation),
+    errorText,
+    requestCheckout: (details) => requestCheckout(quoteId, getAccessToken, details),
+    resolvePayablePrice: (displayed, paymentWallet, onPriceChange) =>
+      refreshPayableCheckoutPrice(displayed, () =>
+        requestCheckout(quoteId, getAccessToken, { wallet: paymentWallet }),
+      onPriceChange),
+    buildTransferOp: (price) => buildUsdcTransferOp(BigInt(price.quotedUsdc6), price.treasury),
+  })
+
   if (checkout.result?.status === 'funded') {
     return (
       <p role="status">

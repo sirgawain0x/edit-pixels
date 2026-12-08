@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Hex } from 'viem'
+import { CheckoutPaymentTerminalError } from '@/routes/oauth/checkout-calls-status'
 import {
-  CheckoutPaymentTerminalError,
   createCheckoutPendingStore,
   hasCheckoutPaymentPending,
-  isTerminalCallsStatus,
   isTerminalSendOpsFailure,
   payCheckoutUsdcTransfer,
   preflightCheckoutPaymentStorage,
@@ -134,23 +133,33 @@ describe('checkout payment persistence', () => {
       resolveCheckoutPaymentTxHash({ ...WALLET, callId: 'batch-fail' }, getCallsStatus),
     ).rejects.toBeInstanceOf(CheckoutPaymentTerminalError)
 
-    expect(isTerminalCallsStatus({ status: 'failure', statusCode: 500 } as never)).toBe(true)
     store.clear()
     expect(store.read()).toBeNull()
     expect(storage.getItem(KEY)).toBeNull()
   })
 
-  it('treats a reverted batch (failure) as terminal', async () => {
-    expect(isTerminalCallsStatus({ status: 'failure', statusCode: 400 } as never)).toBe(true)
-    expect(
-      shouldClearCheckoutPendingOnError(new CheckoutPaymentTerminalError('Transaction failed (status 400)')),
-    ).toBe(true)
+  it('does not clear on partial or offchain failure codes', async () => {
+    const getCallsStatus = vi.fn().mockResolvedValue({ status: 'failure', statusCode: 600 })
+    await expect(
+      resolveCheckoutPaymentTxHash({ ...WALLET, callId: 'batch-partial' }, getCallsStatus),
+    ).rejects.toThrow('Retry verification without paying again')
+    expect(shouldClearCheckoutPendingOnError(new Error('Retry verification'))).toBe(false)
   })
 
-  it('clears on sendOps terminal wait errors but not timeouts', () => {
-    expect(isTerminalSendOpsFailure(new Error('Transaction failed (status 412)'))).toBe(true)
+  it('clears only on EIP-5792 status 500 wait errors, not timeouts or 400/600', () => {
+    expect(isTerminalSendOpsFailure(new Error('Transaction failed (status 500)'))).toBe(true)
+    expect(isTerminalSendOpsFailure(new Error('Transaction failed (status 400)'))).toBe(false)
+    expect(isTerminalSendOpsFailure(new Error('Transaction failed (status 600)'))).toBe(false)
     expect(isTerminalSendOpsFailure(new Error('wait timeout'))).toBe(false)
     expect(shouldClearCheckoutPendingOnError(new Error('wait timeout'))).toBe(false)
+  })
+
+  it('preflight does not remove an existing saved call id on the checkout key', () => {
+    const storage = mockStorage()
+    const saved = JSON.stringify({ ...WALLET, callId: 'batch-other-tab' })
+    storage.setItem(KEY, saved)
+    preflightCheckoutPaymentStorage(storage, KEY)
+    expect(storage.getItem(KEY)).toBe(saved)
   })
 
   it('blocks send when storage preflight fails', async () => {

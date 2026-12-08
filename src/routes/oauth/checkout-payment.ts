@@ -1,6 +1,10 @@
 import type { GetCallsStatusReturnType } from 'viem/actions'
-import { primaryTxHashFromCallsStatus } from '@/hooks/calls-status-tx-hash'
 import type { SendOpsOptions, SendOpsResult, SmartWalletOp } from '@/hooks/use-smart-wallet-ops'
+import {
+  CheckoutPaymentTerminalError,
+  confirmedTxHashFromCallsStatus,
+  isCompleteBatchFailureStatusCode,
+} from '@/routes/oauth/checkout-calls-status'
 
 export interface PendingCheckoutPayment {
   signer: string
@@ -18,40 +22,18 @@ export type CheckoutSendOps = (
 
 export type CheckoutGetCallsStatus = (callId: string) => Promise<GetCallsStatusReturnType>
 
-export class CheckoutPaymentTerminalError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'CheckoutPaymentTerminalError'
-  }
-}
-
-/** Definitive on-chain failure — user may pay again; not a retryable wait/RPC blip. */
-export function isTerminalCallsStatus(status: GetCallsStatusReturnType): boolean {
-  if (status.status === 'failure') return true
-  if (status.status === 'success' || status.status === 'pending' || status.status === undefined) {
-    return false
-  }
-  const code = status.statusCode
-  return code >= 400 && code < 600
-}
-
-export function isCheckoutPaymentTerminalError(error: unknown): error is CheckoutPaymentTerminalError {
-  return error instanceof CheckoutPaymentTerminalError
-}
-
 const TERMINAL_SEND_OPS = /^Transaction failed \(status (\d+)\)$/
 
-/** Terminal failure from sendOps wait (mined/reverted batch), not a transport timeout. */
+/** EIP-5792 status 500 only — complete batch revert; not 400/600. */
 export function isTerminalSendOpsFailure(error: unknown): boolean {
   if (!(error instanceof Error)) return false
   const match = error.message.match(TERMINAL_SEND_OPS)
   if (!match) return false
-  const code = Number(match[1])
-  return code >= 400 && code < 600
+  return isCompleteBatchFailureStatusCode(Number(match[1]))
 }
 
 export function shouldClearCheckoutPendingOnError(error: unknown): boolean {
-  return isCheckoutPaymentTerminalError(error) || isTerminalSendOpsFailure(error)
+  return error instanceof CheckoutPaymentTerminalError || isTerminalSendOpsFailure(error)
 }
 
 export function readStoredCheckoutPayment(raw: string | null): PendingCheckoutPayment | null {
@@ -72,17 +54,22 @@ export function hasCheckoutPaymentPending(
   return payment !== null
 }
 
-/** Proves localStorage is writable before submitting a sponsored transfer. */
+function checkoutStorageProbeKey(checkoutKey: string): string {
+  return `${checkoutKey}:__preflight_probe`
+}
+
+/** Proves localStorage is writable without touching the pending-payment key. */
 export function preflightCheckoutPaymentStorage(storage: Storage, key: string): void {
+  const probeKey = checkoutStorageProbeKey(key)
   try {
     const probe = `__pixels_checkout_preflight_${String(Date.now())}`
-    storage.setItem(key, probe)
-    if (storage.getItem(key) !== probe) {
+    storage.setItem(probeKey, probe)
+    if (storage.getItem(probeKey) !== probe) {
       throw new Error(
         'Checkout could not save payment progress in this browser. Allow storage and try again.',
       )
     }
-    storage.removeItem(key)
+    storage.removeItem(probeKey)
   } catch (error) {
     if (error instanceof Error && error.message.includes('could not save payment progress')) {
       throw error
@@ -92,6 +79,8 @@ export function preflightCheckoutPaymentStorage(storage: Storage, key: string): 
     )
   }
 }
+
+export type CheckoutPendingStore = ReturnType<typeof createCheckoutPendingStore>
 
 export function createCheckoutPendingStore(storage: Storage, key: string) {
   let session: PendingCheckoutPayment | null = readStoredCheckoutPayment(storage.getItem(key))
@@ -132,23 +121,7 @@ export async function resolveCheckoutPaymentTxHash(
   }
 
   const status = await getCallsStatus(payment.callId)
-  if (status.status === 'pending' || status.status === undefined) {
-    throw new Error(
-      'The transfer is not verified yet. Retry verification without paying again.',
-    )
-  }
-  if (isTerminalCallsStatus(status)) {
-    throw new CheckoutPaymentTerminalError(
-      `Transaction failed (status ${String(status.statusCode)})`,
-    )
-  }
-  if (status.status !== 'success') {
-    throw new Error(
-      'The transfer is not verified yet. Retry verification without paying again.',
-    )
-  }
-
-  const txHash = primaryTxHashFromCallsStatus(status)
+  const txHash = confirmedTxHashFromCallsStatus(status)
   if (!txHash) {
     throw new Error(
       'The transfer is not verified yet. Retry verification without paying again.',
