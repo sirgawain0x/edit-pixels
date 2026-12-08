@@ -3,6 +3,7 @@
 /** Privy JWT access-token verification for Vercel serverless routes. */
 
 import { PrivyClient } from '@privy-io/server-auth'
+import { getAddress } from 'viem'
 
 export { ADDRESS_REGEX, HEX_SIG_REGEX, MAX_SIG_AGE_MS } from './_address.js'
 
@@ -34,10 +35,17 @@ function isWalletWithAddress(account: unknown): account is { address: string } {
   )
 }
 
+export type VerifiedPrivyAccessToken = {
+  /** Primary linked wallet (expected match when supplied, else first linked wallet). */
+  address: `0x${string}`
+  /** All EOA addresses linked to this Privy user. */
+  linkedWalletAddresses: readonly `0x${string}`[]
+}
+
 export async function verifyPrivyAccessToken(
   token: string,
   expectedAddress?: string,
-): Promise<{ address: `0x${string}` } | null> {
+): Promise<VerifiedPrivyAccessToken | null> {
   const client = getPrivyClient()
   if (!client) return null
 
@@ -55,12 +63,17 @@ export async function verifyPrivyAccessToken(
 
     if (!linkedWallets.length) return null
 
+    const linkedWalletAddresses = [
+      ...new Set(linkedWallets.map((w) => getAddress(w.address))),
+    ] as `0x${string}`[]
+
     // If the client sent an expected active wallet, verify it is linked to this user.
     if (lowerExpected) {
-      const match = linkedWallets.find((w) => w.address.toLowerCase() === lowerExpected)
+      const match = linkedWalletAddresses.find((w) => w.toLowerCase() === lowerExpected)
       if (!match) return null
       return {
-        address: match.address.toLowerCase() as `0x${string}`,
+        address: match.toLowerCase() as `0x${string}`,
+        linkedWalletAddresses,
       }
     }
 
@@ -68,7 +81,8 @@ export async function verifyPrivyAccessToken(
     const firstWallet = linkedWallets[0]
     if (!firstWallet) return null
     return {
-      address: firstWallet.address.toLowerCase() as `0x${string}`,
+      address: getAddress(firstWallet.address).toLowerCase() as `0x${string}`,
+      linkedWalletAddresses,
     }
   } catch {
     return null

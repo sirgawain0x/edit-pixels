@@ -16,11 +16,13 @@
  */
 
 import { pipeline, env, type FeatureExtractionPipeline } from '@huggingface/transformers'
+import { configureTransformersOrtWasmPaths } from '@/shared/utils/ort-wasm-paths'
 
 const MODEL_ID = 'Xenova/all-MiniLM-L6-v2'
 
 env.useBrowserCache = true
 env.allowLocalModels = false
+configureTransformersOrtWasmPaths(env)
 
 let extractor: FeatureExtractionPipeline | null = null
 let loading = false

@@ -16,7 +16,11 @@ vi.mock('./_rate-limit.js', () => ({
   checkPixelsRateLimits: mocks.rateLimit,
 }))
 
+import { predictPixelsSmartAccountForSigner } from './_pixels-smart-account.js'
 import { POST } from './alchemy-rpc.js'
+
+const SIGNER = '0x1111111111111111111111111111111111111111'
+const SMART_ACCOUNT = predictPixelsSmartAccountForSigner(SIGNER)
 
 const fetchSpy = vi.fn()
 
@@ -24,7 +28,10 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.stubGlobal('fetch', fetchSpy)
   mocks.rateLimit.mockResolvedValue(null)
-  mocks.verifyPrivy.mockResolvedValue({ address: '0x1111111111111111111111111111111111111111' })
+  mocks.verifyPrivy.mockResolvedValue({
+    address: SIGNER,
+    linkedWalletAddresses: [SIGNER],
+  })
   vi.stubEnv('ALCHEMY_API_KEY', 'server-secret-key')
   vi.stubEnv('ALCHEMY_POLICY_ID', 'server-policy-id')
   vi.stubEnv('ALCHEMY_GAS_POLICY_TYPE', 'erc20')
@@ -70,6 +77,7 @@ describe('POST /api/alchemy-rpc', () => {
           params: [
             {
               chainId: '0x2105',
+              from: SMART_ACCOUNT,
               calls: [],
               capabilities: { paymasterService: { policyId: 'attacker-spoofed' } },
             },
@@ -91,6 +99,156 @@ describe('POST /api/alchemy-rpc', () => {
         postOpSettings: { autoApprove: true },
       },
     })
+  })
+
+  it('injects paymaster when from matches the embedded wallet SMA even if an external wallet is listed first', async () => {
+    const externalSigner = '0x2222222222222222222222222222222222222222'
+    const embeddedSigner = '0x3333333333333333333333333333333333333333'
+    const embeddedSmartAccount = predictPixelsSmartAccountForSigner(embeddedSigner)
+
+    mocks.verifyPrivy.mockResolvedValue({
+      address: externalSigner,
+      linkedWalletAddresses: [externalSigner, embeddedSigner],
+    })
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } }), {
+        status: 200,
+      }),
+    )
+    await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'wallet_prepareCalls',
+          params: [
+            {
+              chainId: '0x2105',
+              from: embeddedSmartAccount,
+              calls: [],
+            },
+          ],
+        }),
+      }),
+    )
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    const forwarded = JSON.parse(String(init.body))
+    expect(forwarded.params[0].capabilities.paymasterService?.policyId).toBe('server-policy-id')
+  })
+
+  it('does not inject paymaster when wallet_prepareCalls from is another user smart account', async () => {
+    const otherSigner = '0x4444444444444444444444444444444444444444'
+    const otherSmartAccount = predictPixelsSmartAccountForSigner(otherSigner)
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } }), {
+        status: 200,
+      }),
+    )
+    const res = await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'wallet_prepareCalls',
+          params: [
+            {
+              chainId: '0x2105',
+              from: otherSmartAccount,
+              calls: [],
+            },
+          ],
+        }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    const forwarded = JSON.parse(String(init.body))
+    expect(forwarded.params[0].capabilities?.paymasterService).toBeUndefined()
+  })
+
+  it('does not inject paymaster when wallet_prepareCalls from does not match any linked signer', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } }), {
+        status: 200,
+      }),
+    )
+    const res = await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'wallet_prepareCalls',
+          params: [
+            {
+              chainId: '0x2105',
+              from: '0xdeaddeaddeaddeaddeaddeaddeaddeaddead0001',
+              calls: [],
+            },
+          ],
+        }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    const forwarded = JSON.parse(String(init.body))
+    expect(forwarded.params[0].capabilities?.paymasterService).toBeUndefined()
+  })
+
+  it('does not inject paymaster when wallet_prepareCalls omits from', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } }), {
+        status: 200,
+      }),
+    )
+    await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'wallet_prepareCalls',
+          params: [{ chainId: '0x2105', calls: [] }],
+        }),
+      }),
+    )
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    const forwarded = JSON.parse(String(init.body))
+    expect(forwarded.params[0].capabilities?.paymasterService).toBeUndefined()
+  })
+
+  it('does not inject paymaster when ALCHEMY_POLICY_ID is unset even if VITE_ALCHEMY_POLICY_ID is set', async () => {
+    vi.stubEnv('ALCHEMY_POLICY_ID', '')
+    vi.stubEnv('VITE_ALCHEMY_POLICY_ID', 'vite-only-policy')
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } }), {
+        status: 200,
+      }),
+    )
+    await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'wallet_prepareCalls',
+          params: [{ chainId: '0x2105', from: SMART_ACCOUNT, calls: [] }],
+        }),
+      }),
+    )
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    const forwarded = JSON.parse(String(init.body))
+    expect(forwarded.params[0].capabilities?.paymasterService).toBeUndefined()
   })
 
   it('rejects disallowed methods on read targets', async () => {
