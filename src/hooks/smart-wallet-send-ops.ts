@@ -2,6 +2,7 @@ import type { Address, Chain, Hex } from 'viem'
 import { buildGasPaymasterCapabilities } from '@/config/gas-sponsorship'
 import { createLogger } from '@/shared/logging/logger'
 import { txHashesFromCallsStatus } from '@/hooks/calls-status-tx-hash'
+import { confirmedTxHashFromSendOpsCallsStatus } from '@/hooks/send-ops-calls-status'
 import { confirmedTxHashFromCallsStatus } from '@/routes/oauth/checkout-calls-status'
 import type { SendOpsOptions, SendOpsResult, SmartWalletOp } from '@/hooks/use-smart-wallet-ops'
 import type { WalletContextValue } from '@/context/wallet-context'
@@ -58,7 +59,11 @@ export async function executeSendSmartWalletOps(
   notifySubmitted(options, callId)
 
   const status = await client.waitForCallsStatus({ id: callId })
-  const txHash = confirmedTxHashFromCallsStatus(status) as Hex | undefined
+  const confirmStatus =
+    options?.callsStatusConfirmation === 'checkout'
+      ? confirmedTxHashFromCallsStatus
+      : confirmedTxHashFromSendOpsCallsStatus
+  const txHash = confirmStatus(status) as Hex | undefined
   if (!txHash) throw new Error('Transaction confirmed without a receipt')
   return { callId, txHash, txHashes: txHashesFromCallsStatus(status) }
 }

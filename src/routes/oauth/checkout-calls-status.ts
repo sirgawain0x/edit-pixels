@@ -1,5 +1,8 @@
 import type { GetCallsStatusReturnType } from 'viem/actions'
 import { primaryTxHashFromCallsStatus } from '@/hooks/calls-status-tx-hash'
+import { readEip5792CallsStatusCode } from '@/hooks/send-ops-calls-status'
+
+export { readEip5792CallsStatusCode }
 
 /**
  * EIP-5792 `wallet_getCallsStatus` numeric `status` field (https://eips.ethereum.org/EIPS/eip-5792):
@@ -8,10 +11,6 @@ import { primaryTxHashFromCallsStatus } from '@/hooks/calls-status-tx-hash'
  * viem maps codes 300–699 to `status: 'failure'` while preserving numeric `statusCode`
  * (https://viem.sh/docs/actions/wallet/getCallsStatus).
  */
-export function readEip5792CallsStatusCode(status: GetCallsStatusReturnType): number | undefined {
-  const code = status.statusCode
-  return typeof code === 'number' && Number.isFinite(code) ? code : undefined
-}
 
 export class CheckoutPaymentTerminalError extends Error {
   constructor(message: string) {

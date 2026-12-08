@@ -81,6 +81,29 @@ describe('useSmartWalletOps', () => {
     expect(primaryTxHashFromCallsStatus({ status: 'success', receipts: [{ transactionHash: TX }] } as never)).toBe(TX)
   })
 
+  it.each([400, 600] as const)(
+    'surfaces generic transaction failure for EIP-5792 status %i',
+    async (statusCode) => {
+      const { sendOps } = useSmartWalletOps()
+      WALLET.prepareCalls.mockResolvedValue({ type: 'standard', calls: [] })
+      WALLET.signPreparedCalls.mockResolvedValue({})
+      WALLET.sendPreparedCalls.mockResolvedValue({ id: 'call-batch-fail' })
+      WALLET.waitForCallsStatus.mockResolvedValue({ status: 'failure', statusCode })
+
+      try {
+        await sendOps([
+          { target: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', data: '0x', value: 0n },
+        ])
+        expect.unreachable('expected send to fail')
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error)
+        const message = (error as Error).message
+        expect(message).toBe(`Transaction failed (status ${statusCode})`)
+        expect(message).not.toContain('Retry verification without paying again')
+      }
+    },
+  )
+
   it('still waits for confirmation when onSubmitted throws', async () => {
     const { sendOps } = useSmartWalletOps()
     WALLET.prepareCalls.mockResolvedValue({ type: 'standard', calls: [] })

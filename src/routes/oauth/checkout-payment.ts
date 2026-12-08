@@ -142,6 +142,7 @@ export async function payCheckoutUsdcTransfer(input: {
   onSubmitted: (payment: PendingCheckoutPayment) => void
 }): Promise<ConfirmedCheckoutPayment> {
   const { callId, txHash } = await input.sendOps([input.buildOp()], {
+    callsStatusConfirmation: 'checkout',
     onSubmitted: ({ callId: submittedId }) => {
       input.onSubmitted({ ...input.paymentWallet, callId: submittedId })
     },

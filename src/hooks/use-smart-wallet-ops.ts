@@ -18,9 +18,16 @@ export interface SendOpsResult {
   txHashes: Hex[]
 }
 
+export type SendOpsCallsStatusConfirmation = 'default' | 'checkout'
+
 export interface SendOpsOptions {
   /** Runs after the batch is submitted, before waiting for confirmation. */
   onSubmitted?: (info: { callId: string }) => void
+  /**
+   * How to interpret EIP-5792 status after confirmation. Checkout keeps Verify for 400/600;
+   * all other sends use generic transaction failure messages.
+   */
+  callsStatusConfirmation?: SendOpsCallsStatusConfirmation
 }
 
 export function useSmartWalletOps() {
