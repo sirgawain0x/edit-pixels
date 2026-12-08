@@ -93,6 +93,65 @@ describe('POST /api/alchemy-rpc', () => {
     })
   })
 
+  it('injects server paymaster policy on wallet_requestQuote_v0', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { quote: {} } }), {
+        status: 200,
+      }),
+    )
+    const res = await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'wallet_requestQuote_v0',
+          params: [
+            {
+              from: '0xa363219d7C0b8673df17529D469Db9eFF0f35D2A',
+              fromToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+              toToken: '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEee',
+              chainId: '0x2105',
+              capabilities: { paymasterService: { policyId: 'client-spoofed' } },
+            },
+          ],
+        }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    const forwarded = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(forwarded.params[0].capabilities.paymasterService).toEqual({
+      policyId: 'server-policy-id',
+      erc20: {
+        tokenAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+        maxTokenAmount: '0xf4240',
+        postOpSettings: { autoApprove: true },
+      },
+    })
+  })
+
+  it('does not inject paymaster policy on other wallet methods', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: [] }), { status: 200 }),
+    )
+    const body = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'wallet_listAccounts',
+      params: [{ signerAddress: '0x1111111111111111111111111111111111111111' }],
+    }
+    await POST(
+      new Request('https://pixels.test/api/alchemy-rpc?target=wallet', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer privy-jwt' },
+        body: JSON.stringify(body),
+      }),
+    )
+    const forwarded = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(forwarded).toEqual(body)
+  })
+
   it('rejects disallowed methods on read targets', async () => {
     const res = await POST(
       new Request('https://pixels.test/api/alchemy-rpc?target=base', {

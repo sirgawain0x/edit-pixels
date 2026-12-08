@@ -5,7 +5,8 @@ import { ALCHEMY_GAS_POLICY_TYPE } from '@/config/alchemy'
  * Gas payment mode helpers for Alchemy smart wallet operations.
  *
  * The actual `ALCHEMY_POLICY_ID` and `paymasterService` capabilities are injected
- * server-side by `/api/alchemy-rpc?target=wallet` on `wallet_prepareCalls` so
+ * server-side by `/api/alchemy-rpc?target=wallet` on `wallet_prepareCalls` and
+ * `wallet_requestQuote_v0` so
  * neither the API key nor policy ID is exposed in the browser bundle.
  */
 

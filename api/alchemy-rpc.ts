@@ -3,7 +3,7 @@
  * Server-side Alchemy JSON-RPC proxy.
  * Keeps `ALCHEMY_API_KEY` and `ALCHEMY_POLICY_ID` private on the server:
  * - `target=wallet`: Privy-authenticated Alchemy Smart Wallet API proxy with server-side
- *   paymaster policy injection on `wallet_prepareCalls`.
+ *   paymaster policy injection on `wallet_prepareCalls` and `wallet_requestQuote_v0`.
  * - `target=base` | `target=arbitrum`: allowlisted read-only chain RPC with public RPC fallback.
  */
 
@@ -28,6 +28,8 @@ const WALLET_ALLOWED_METHODS = new Set([
   'wallet_getSwapQuote',
   'eth_chainId',
 ])
+
+const PAYMASTER_INJECT_METHODS = new Set(['wallet_prepareCalls', 'wallet_requestQuote_v0'])
 
 const READ_ALLOWED_METHODS = new Set([
   'eth_call',
@@ -124,7 +126,7 @@ function buildServerPaymasterCapability(chainId: number | null): Record<string, 
 }
 
 function applyServerPaymasterPolicy(payload: JsonRpcBody): JsonRpcBody {
-  if (payload.method !== 'wallet_prepareCalls' || !Array.isArray(payload.params)) return payload
+  if (!PAYMASTER_INJECT_METHODS.has(payload.method) || !Array.isArray(payload.params)) return payload
   const first = payload.params[0]
   if (!first || typeof first !== 'object') return payload
 
