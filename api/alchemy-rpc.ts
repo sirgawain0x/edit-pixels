@@ -3,7 +3,8 @@
  * Server-side Alchemy JSON-RPC proxy.
  * Keeps `ALCHEMY_API_KEY` and `ALCHEMY_POLICY_ID` private on the server:
  * - `target=wallet`: Privy-authenticated Alchemy Smart Wallet API proxy with server-side
- *   paymaster policy injection on `wallet_prepareCalls`.
+ *   paymaster policy injection on `wallet_prepareCalls` and `wallet_requestQuote_v0`
+ *   with `params[0].from` bound to the caller's linked signer smart accounts.
  * - `target=base` | `target=arbitrum`: allowlisted read-only chain RPC with public RPC fallback.
  */
 
