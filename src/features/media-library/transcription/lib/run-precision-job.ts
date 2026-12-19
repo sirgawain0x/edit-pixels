@@ -17,7 +17,11 @@ import {
   type CloudPartTranscript,
   type MergedCloudTranscript,
 } from './merge-part-transcripts'
-import { getPrecisionPayment } from './precision-payment'
+import {
+  getPrecisionPayment,
+  type PrecisionPayment,
+  type PrecisionPaymentReceipt,
+} from './precision-payment'
 import { saveCloudTranscript } from './save-cloud-transcript'
 
 /** One sub-file: where it starts and ends in the source, and how much it shares with its neighbour. */
@@ -56,12 +60,16 @@ export interface PrecisionDeps {
   plan: () => Promise<PrecisionPlan>
   quote: (plan: PrecisionPlan) => Promise<PrecisionQuote>
   /**
-   * Resolve with the tx hash once the payment is mined; throw if the user declines.
+   * Resolve with the payment receipt once the payment is mined; throw if the user declines.
    * Defaults to the registered wallet bridge, which is how non-React callers pay.
    */
-  pay?: (quote: PrecisionQuote) => Promise<string>
+  pay?: PrecisionPayment
   upload: (jobId: string, parts: PrecisionPart[]) => Promise<LandedPart[]>
-  submit: (input: { jobId: string; txHash: string | null; files: LandedPart[] }) => Promise<void>
+  submit: (input: {
+    jobId: string
+    payment: PrecisionPaymentReceipt | null
+    files: LandedPart[]
+  }) => Promise<void>
   transcribePart: (input: { jobId: string; partIndex: number; uri: string }) => Promise<PartResult>
   /**
    * Polled before each part. Cancelling must stop the loop, because every part is a request
@@ -179,7 +187,10 @@ async function transcribeParts(
 }
 
 /** Send the payment, or nothing for a free run, which is already paid by the allowance. */
-async function payForRun(deps: PrecisionDeps, quote: PrecisionQuote): Promise<string | null> {
+async function payForRun(
+  deps: PrecisionDeps,
+  quote: PrecisionQuote,
+): Promise<PrecisionPaymentReceipt | null> {
   if (quote.free) return null
   deps.onProgress?.('paying', 0)
   return (deps.pay ?? getPrecisionPayment())(quote)
@@ -215,13 +226,13 @@ export async function runPrecisionJob(
   const quote = await deps.quote(plan)
 
   // A free run is paid for by the allowance, so paying again would double-charge.
-  const txHash = await payForRun(deps, quote)
+  const payment = await payForRun(deps, quote)
 
   deps.onProgress?.('uploading', 0)
   const files = await deps.upload(quote.jobId, plan.parts)
 
   deps.onProgress?.('submitting', 0)
-  await deps.submit({ jobId: quote.jobId, txHash, files })
+  await deps.submit({ jobId: quote.jobId, payment, files })
 
   const transcripts = await transcribeParts(deps, quote.jobId, files, plan.parts)
 

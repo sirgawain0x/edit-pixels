@@ -186,14 +186,14 @@ describe('requestPrecisionQuote', () => {
 })
 
 describe('submitPrecisionJob', () => {
-  it('sends the payment hash and every part URI', async () => {
+  it('sends the paying smart account, payment hash and every part URI', async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ jobId: 'job-1', free: false }),
     ) as unknown as typeof fetch
 
     await submitPrecisionJob({
       jobId: 'job-1',
-      txHash: '0xfeed',
+      payment: { txHash: '0xfeed', payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
       files: [
         { index: 0, uri: 'gs://b/input/a/job-1/part-0.wav' },
         { index: 1, uri: 'gs://b/input/a/job-1/part-1.wav' },
@@ -206,6 +206,7 @@ describe('submitPrecisionJob', () => {
     expect(JSON.parse(String((init as RequestInit).body))).toEqual({
       jobId: 'job-1',
       paymentTxHash: '0xfeed',
+      payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       files: [
         { uri: 'gs://b/input/a/job-1/part-0.wav' },
         { uri: 'gs://b/input/a/job-1/part-1.wav' },
@@ -220,13 +221,14 @@ describe('submitPrecisionJob', () => {
 
     await submitPrecisionJob({
       jobId: 'job-1',
-      txHash: null,
+      payment: null,
       files: [{ index: 0, uri: 'gs://b/input/a/job-1/part-0.wav' }],
       fetchImpl,
     })
 
     const init = vi.mocked(fetchImpl).mock.calls[0]?.[1] as RequestInit
     expect(JSON.parse(String(init.body))).not.toHaveProperty('paymentTxHash')
+    expect(JSON.parse(String(init.body))).not.toHaveProperty('payerAddress')
   })
 })
 

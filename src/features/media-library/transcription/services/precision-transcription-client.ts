@@ -9,6 +9,7 @@ import type {
   StartTranscriptionPrecisionRequest,
   StartTranscriptionPrecisionResponse,
 } from '../jobs/types'
+import type { PrecisionPaymentReceipt } from '../lib/precision-payment'
 import type { CloudPart } from '../lib/plan-cloud-parts'
 import { bearerHeader, getPrecisionAccessToken } from '../lib/precision-auth'
 import type { PartResult, PrecisionQuote, LandedPart } from '../lib/run-precision-job'
@@ -137,7 +138,7 @@ export async function uploadPrecisionParts(input: {
 /** Pin the payment on the job. This is the point past which the run may spend. */
 export async function submitPrecisionJob(input: {
   jobId: string
-  txHash: string | null
+  payment: PrecisionPaymentReceipt | null
   files: readonly LandedPart[]
   fetchImpl?: typeof fetch
   signal?: AbortSignal
@@ -146,7 +147,9 @@ export async function submitPrecisionJob(input: {
     SUBMIT_PATH,
     {
       jobId: input.jobId,
-      ...(input.txHash ? { paymentTxHash: input.txHash } : {}),
+      ...(input.payment
+        ? { paymentTxHash: input.payment.txHash, payerAddress: input.payment.payerAddress }
+        : {}),
       files: input.files.map((file) => ({ uri: file.uri })),
     },
     input.fetchImpl ?? fetch,

@@ -14,20 +14,20 @@ import { registerPrecisionAccessToken } from '../lib/precision-auth'
 
 export function usePrecisionPaymentBridge(): void {
   const { sendOps, ready } = useSmartWalletOps()
-  const { getAccessToken } = useWalletContext()
+  const { account, getAccessToken } = useWalletContext()
 
   useEffect(() => {
     // Registering before the wallet can send would swap one failure (unregistered) for a
     // worse one (a payment that throws mid-run, after the quote was already priced).
-    if (!ready) return undefined
+    if (!ready || !account) return undefined
 
     return registerPrecisionPayment(async (quote) => {
       // The quote's minimum is the floor of a signed price: paying less than it is a run the
       // server will refuse, so send exactly what the server pinned.
       const { txHash } = await sendOps([buildCrtvaiTransferOp(BigInt(quote.minCrtvaiWei))])
-      return txHash
+      return { txHash, payerAddress: account }
     })
-  }, [ready, sendOps])
+  }, [account, ready, sendOps])
 
   // The cloud route authenticates the caller with a Privy bearer token. The transcription service
   // has no React scope, so the token comes through the same slot as payment rather than being
