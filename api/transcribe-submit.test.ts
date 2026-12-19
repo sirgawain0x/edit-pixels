@@ -170,11 +170,24 @@ describe('POST /api/transcribe-submit', () => {
       paymentTxHash: '0xabc',
       signer: ACCOUNT,
       payer: ACCOUNT,
+      payerOmitted: true,
       // The verifier compares wei, so the stored decimal string is converted back.
       quote: { minCrtvaiWei: 950_000_000_000_000_000n },
       purpose: 'transcribe',
     })
   })
+
+  it.each(['payerAddress', 'payer_address'])(
+    'respects an explicit %s even for a signer payment',
+    async (key) => {
+      await POST(
+        post({ jobId: JOB, paymentTxHash: '0xabc', [key]: ACCOUNT, files: [{ uri: OWN_URI }] }),
+      )
+      expect(verifyGenerativeCrtvaiPayment).toHaveBeenCalledWith(
+        expect.objectContaining({ payer: ACCOUNT, payerOmitted: false }),
+      )
+    },
+  )
 
   it('pins the payment on the record and reports how many parts the client may transcribe', async () => {
     const response = await POST(
