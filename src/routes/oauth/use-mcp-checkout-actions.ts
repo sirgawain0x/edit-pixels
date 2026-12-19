@@ -1,5 +1,9 @@
 import type { CheckoutUiState } from '@/routes/oauth/checkout-payment-panel'
-import type { CheckoutGetCallsStatus, CheckoutPendingStore, PendingCheckoutPayment } from '@/routes/oauth/checkout-payment'
+import type {
+  CheckoutGetCallsStatus,
+  CheckoutPendingStore,
+  PendingCheckoutPayment,
+} from '@/routes/oauth/checkout-payment'
 import { hasCheckoutPaymentPending } from '@/routes/oauth/checkout-payment'
 import {
   payOrResumeMcpCheckout,
@@ -64,7 +68,7 @@ function transferCheckoutUsdc(
   confirm: (payment: PendingCheckoutPayment) => Promise<void>,
 ) {
   return submitCheckoutUsdcPayment({
-    storage: localStorage,
+    storage: () => localStorage,
     storageKey: deps.storageKey,
     paymentWallet,
     buildOp: () => deps.buildTransferOp(reviewedPrice),
@@ -118,7 +122,14 @@ export function bindMcpCheckoutActions(input: McpCheckoutActionDeps) {
             deps.resolvePayablePrice(displayed, wallet, (latest) => setResult(latest)),
           setResult: (next) => setResult(next),
           transfer: (paymentWallet, reviewedPrice) =>
-            transferCheckoutUsdc(deps, paymentWallet, reviewedPrice, sendOps, pendingStore, confirm),
+            transferCheckoutUsdc(
+              deps,
+              paymentWallet,
+              reviewedPrice,
+              sendOps,
+              pendingStore,
+              confirm,
+            ),
           confirmPayment: confirm,
         }),
       ),

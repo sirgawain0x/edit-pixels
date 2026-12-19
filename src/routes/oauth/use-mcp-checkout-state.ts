@@ -60,7 +60,9 @@ export function useMcpCheckoutState(deps: McpCheckoutDeps) {
   const { sendOps, ready } = useSmartWalletOps()
   const { balance: usdcBalanceStr } = useUsdcBalance(base, account)
 
-  const [backingStore] = useState(() => createCheckoutPendingStore(localStorage, deps.storageKey))
+  const [backingStore] = useState(() =>
+    createCheckoutPendingStore(() => localStorage, deps.storageKey),
+  )
   const [pending, setPending] = useState<PendingCheckoutPayment | null>(() => backingStore.read())
   const [result, setResult] = useState<McpCheckoutQuoteResult | null>(null)
   const [error, setError] = useState<string | null>(null)
