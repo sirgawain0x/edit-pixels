@@ -58,10 +58,22 @@ function checkoutStorageProbeKey(checkoutKey: string): string {
   return `${checkoutKey}:__preflight_probe`
 }
 
-/** Proves localStorage is writable without touching the pending-payment key. */
-export function preflightCheckoutPaymentStorage(storage: Storage, key: string): void {
+type CheckoutStorage = Storage | (() => Storage)
+
+function getStorage(source: CheckoutStorage): Storage {
+  return typeof source === 'function' ? source() : source
+}
+
+/** Recheck the receipt after pricing, before allowing a new transfer. */
+export function preflightCheckoutPaymentStorage(
+  source: CheckoutStorage,
+  key: string,
+): PendingCheckoutPayment | null {
   const probeKey = checkoutStorageProbeKey(key)
   try {
+    const storage = getStorage(source)
+    const pending = readStoredCheckoutPayment(storage.getItem(key))
+    if (pending) return pending
     const probe = `__pixels_checkout_preflight_${String(Date.now())}`
     storage.setItem(probeKey, probe)
     if (storage.getItem(probeKey) !== probe) {
@@ -70,6 +82,7 @@ export function preflightCheckoutPaymentStorage(storage: Storage, key: string): 
       )
     }
     storage.removeItem(probeKey)
+    return null
   } catch (error) {
     if (error instanceof Error && error.message.includes('could not save payment progress')) {
       throw error
@@ -82,17 +95,25 @@ export function preflightCheckoutPaymentStorage(storage: Storage, key: string): 
 
 export type CheckoutPendingStore = ReturnType<typeof createCheckoutPendingStore>
 
-export function createCheckoutPendingStore(storage: Storage, key: string) {
-  let session: PendingCheckoutPayment | null = readStoredCheckoutPayment(storage.getItem(key))
+export function createCheckoutPendingStore(source: CheckoutStorage, key: string) {
+  function readReceipt(): PendingCheckoutPayment | null {
+    try {
+      return readStoredCheckoutPayment(getStorage(source).getItem(key))
+    } catch {
+      return null
+    }
+  }
+
+  let session = readReceipt()
 
   return {
     read(): PendingCheckoutPayment | null {
-      return session ?? readStoredCheckoutPayment(storage.getItem(key))
+      return session ?? readReceipt()
     },
     remember(payment: PendingCheckoutPayment): void {
       session = payment
       try {
-        storage.setItem(key, JSON.stringify(payment))
+        getStorage(source).setItem(key, JSON.stringify(payment))
       } catch {
         // Keep call id in this tab when persistence is blocked (private mode, quota).
       }
@@ -100,7 +121,7 @@ export function createCheckoutPendingStore(storage: Storage, key: string) {
     clear(): void {
       session = null
       try {
-        storage.removeItem(key)
+        getStorage(source).removeItem(key)
       } catch {
         // A retained receipt is safe to verify again when storage works.
       }
@@ -123,9 +144,7 @@ export async function resolveCheckoutPaymentTxHash(
   const status = await getCallsStatus(payment.callId)
   const txHash = confirmedTxHashFromCallsStatus(status)
   if (!txHash) {
-    throw new Error(
-      'The transfer is not verified yet. Retry verification without paying again.',
-    )
+    throw new Error('The transfer is not verified yet. Retry verification without paying again.')
   }
 
   return { ...payment, txHash }

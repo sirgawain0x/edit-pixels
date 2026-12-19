@@ -11,7 +11,10 @@ import {
 } from '@/routes/oauth/checkout-payment'
 import type { SmartWalletOp } from '@/hooks/use-smart-wallet-ops'
 import { hasCheckoutPaymentPending } from '@/routes/oauth/checkout-payment'
-import type { McpCheckoutPrice, McpCheckoutQuoteResult } from '@/routes/oauth/use-mcp-checkout-types'
+import type {
+  McpCheckoutPrice,
+  McpCheckoutQuoteResult,
+} from '@/routes/oauth/use-mcp-checkout-types'
 
 type GetCallsStatus = (callId: string) => Promise<GetCallsStatusReturnType>
 
@@ -75,14 +78,18 @@ export async function resolvePaymentForCheckoutApi(
 }
 
 export async function submitCheckoutUsdcPayment(input: {
-  storage: Storage
+  storage: () => Storage
   storageKey: string
   paymentWallet: Pick<PendingCheckoutPayment, 'signer' | 'payer'>
   buildOp: () => SmartWalletOp
   sendOps: CheckoutSendOps
   pending: CheckoutPendingStore
 }): Promise<ConfirmedCheckoutPayment> {
-  preflightCheckoutPaymentStorage(input.storage, input.storageKey)
+  const existing = preflightCheckoutPaymentStorage(input.storage, input.storageKey)
+  if (existing) {
+    input.pending.remember(existing)
+    throw new Error('A payment is already pending. Retry verification without paying again.')
+  }
   const remember = (payment: PendingCheckoutPayment) => input.pending.remember(payment)
   try {
     const payment = await payCheckoutUsdcTransfer({

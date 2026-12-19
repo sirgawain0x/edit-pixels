@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { submitCheckoutUsdcPayment } from '@/routes/oauth/mcp-checkout-flow'
 import type { Hex } from 'viem'
 import { CheckoutPaymentTerminalError } from '@/routes/oauth/checkout-calls-status'
 import {
@@ -41,6 +42,61 @@ function mockStorage(overrides?: Partial<Storage>): Storage {
 }
 
 describe('checkout payment persistence', () => {
+  it.each(['acquisition', 'read'])(
+    'handles blocked storage %s without sending funds',
+    async (failure) => {
+      function denied(): never {
+        throw new DOMException('Storage blocked', 'SecurityError')
+      }
+      const blocked = mockStorage({ getItem: denied })
+      const storage = failure === 'acquisition' ? denied : () => blocked
+      const pending = createCheckoutPendingStore(storage, KEY)
+      expect(pending.read()).toBeNull()
+      const sendOps = vi.fn()
+      await expect(
+        submitCheckoutUsdcPayment({
+          storage,
+          storageKey: KEY,
+          pending,
+          paymentWallet: WALLET,
+          buildOp: vi.fn(),
+          sendOps,
+        }),
+      ).rejects.toThrow(/Allow storage/)
+      expect(sendOps).not.toHaveBeenCalled()
+
+      const receipt = { ...WALLET, callId: 'in-tab' }
+      pending.remember(receipt)
+      expect(pending.read()).toEqual(receipt)
+      pending.clear()
+      expect(pending.read()).toBeNull()
+    },
+  )
+
+  it('recovers a receipt when storage becomes readable again before transfer', async () => {
+    const storage = mockStorage()
+    const pending = createCheckoutPendingStore(storage, KEY)
+    vi.spyOn(storage, 'getItem').mockImplementationOnce(() => {
+      throw new DOMException('Blocked', 'SecurityError')
+    })
+    expect(pending.read()).toBeNull()
+    const receipt = { ...WALLET, callId: 'other-tab' }
+    storage.setItem(KEY, JSON.stringify(receipt))
+    const sendOps = vi.fn()
+    await expect(
+      submitCheckoutUsdcPayment({
+        storage: () => storage,
+        storageKey: KEY,
+        pending,
+        paymentWallet: WALLET,
+        buildOp: vi.fn(),
+        sendOps,
+      }),
+    ).rejects.toThrow(/already pending/)
+    expect(sendOps).not.toHaveBeenCalled()
+    expect(pending.read()).toEqual(receipt)
+  })
+
   it('treats stored call ids as pending and hides pay', () => {
     const stored = JSON.stringify({ ...WALLET, callId: 'batch-abc' })
     expect(readStoredCheckoutPayment(stored)).toEqual({ ...WALLET, callId: 'batch-abc' })
@@ -169,7 +225,9 @@ describe('checkout payment persistence', () => {
       },
     })
 
-    expect(() => preflightCheckoutPaymentStorage(storage, KEY)).toThrow(/could not save payment progress/)
+    expect(() => preflightCheckoutPaymentStorage(storage, KEY)).toThrow(
+      /could not save payment progress/,
+    )
 
     const sendOps = vi.fn()
     let reachedSend = false
