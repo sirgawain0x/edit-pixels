@@ -46,7 +46,10 @@ function makeDeps(overrides: Partial<PrecisionDeps> = {}) {
     }),
     pay: vi.fn(async () => {
       calls.push('pay')
-      return '0xfeed'
+      return {
+        txHash: '0xfeed',
+        payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as const,
+      }
     }),
     upload: vi.fn(async (_jobId: string, parts: PrecisionPlan['parts']) => {
       calls.push('upload')
@@ -119,7 +122,7 @@ describe('runPrecisionJob', () => {
     expect(vi.mocked(deps.pay)).not.toHaveBeenCalled()
     expect(vi.mocked(deps.submit).mock.calls[0]?.[0]).toMatchObject({
       jobId: 'job-2',
-      txHash: null,
+      payment: null,
     })
   })
 
@@ -130,7 +133,7 @@ describe('runPrecisionJob', () => {
 
     expect(vi.mocked(deps.submit).mock.calls[0]?.[0]).toMatchObject({
       jobId: 'job-1',
-      txHash: '0xfeed',
+      payment: { txHash: '0xfeed', payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
     })
   })
 
@@ -242,7 +245,10 @@ describe('runPrecisionJob', () => {
   it('pays through the registered bridge when no payer is injected', async () => {
     const { deps } = makeDeps()
     delete deps.pay
-    const unregister = registerPrecisionPayment(async () => '0xbridge')
+    const unregister = registerPrecisionPayment(async () => ({
+      txHash: '0xbridge',
+      payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    }))
 
     try {
       await runPrecisionJob(deps, { mediaId: 'media-1', model: MODEL })
@@ -251,7 +257,9 @@ describe('runPrecisionJob', () => {
     }
 
     // This is the whole point of the registry: a caller with no wallet in scope still pays.
-    expect(vi.mocked(deps.submit).mock.calls[0]?.[0]).toMatchObject({ txHash: '0xbridge' })
+    expect(vi.mocked(deps.submit).mock.calls[0]?.[0]).toMatchObject({
+      payment: { txHash: '0xbridge', payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+    })
   })
 
   it('stops before uploading when no bridge is registered and the run is paid', async () => {
