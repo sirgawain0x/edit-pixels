@@ -6,6 +6,11 @@ import {
 } from './precision-payment'
 import type { PrecisionQuote } from './run-precision-job'
 
+const receipt = (txHash: string) => ({
+  txHash,
+  payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as const,
+})
+
 const QUOTE: PrecisionQuote = {
   jobId: 'job-1',
   free: false,
@@ -21,15 +26,15 @@ describe('precision payment registry', () => {
   })
 
   it('returns the registered payer', async () => {
-    const pay = vi.fn(async () => '0xfeed')
+    const pay = vi.fn(async () => receipt('0xfeed'))
     registerPrecisionPayment(pay)
 
-    await expect(getPrecisionPayment()(QUOTE)).resolves.toBe('0xfeed')
+    await expect(getPrecisionPayment()(QUOTE)).resolves.toEqual(receipt('0xfeed'))
     expect(pay).toHaveBeenCalledWith(QUOTE)
   })
 
   it('clears the slot when the registrar unmounts', () => {
-    const unregister = registerPrecisionPayment(vi.fn(async () => '0xfeed'))
+    const unregister = registerPrecisionPayment(vi.fn(async () => receipt('0xfeed')))
     expect(hasPrecisionPayment()).toBe(true)
 
     unregister()
@@ -37,8 +42,8 @@ describe('precision payment registry', () => {
   })
 
   it('does not let a stale unmount clear a newer registration', () => {
-    const first = registerPrecisionPayment(vi.fn(async () => '0x1'))
-    const second = registerPrecisionPayment(vi.fn(async () => '0x2'))
+    const first = registerPrecisionPayment(vi.fn(async () => receipt('0x1')))
+    const second = registerPrecisionPayment(vi.fn(async () => receipt('0x2')))
 
     // The first bridge unmounts after a second one mounted: clearing would leave no payer.
     first()
