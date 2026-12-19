@@ -35,17 +35,28 @@ const NON_SOURCE_NAMES = new Set([
   'source.link.json',
   'cache',
   'metadata.json.tmp',
-  '.ds_store',
-  'thumbs.db',
-  'desktop.ini',
 ])
+
+const SYSTEM_FILES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 
 // On external drives macOS can create a 4 KB AppleDouble file beside each
 // original. These have the same extension but contain no playable media.
 function isSourceName(name: string): boolean {
   return (
-    !name.startsWith('._') && !name.endsWith('.crswap') && !NON_SOURCE_NAMES.has(name.toLowerCase())
+    !name.startsWith('._') &&
+    !name.endsWith('.crswap') &&
+    !NON_SOURCE_NAMES.has(name) &&
+    !SYSTEM_FILES.has(name.toLowerCase())
   )
+}
+
+// Avoid overwriting thumbnail.jpg on case-insensitive drives. Existing
+// Thumbnail.JPG originals on case-sensitive drives remain valid sources.
+function storedSourceName(fileName: string): string {
+  const name = sanitizeWorkspaceFileName(fileName)
+  return NON_SOURCE_NAMES.has(name.toLowerCase())
+    ? sanitizeWorkspaceFileName('original-' + name)
+    : name
 }
 
 /** Find original media without relying on the order of directory entries. */
@@ -61,11 +72,12 @@ async function findSourceSegments(
   // Only read metadata when more than one candidate remains. A lone renamed
   // original or legacy source.{ext} stays readable without an extra disk read.
   const metadata = await readJson<{ fileName?: string }>(root, mediaMetadataPath(mediaId))
-  const expected = metadata?.fileName && sanitizeWorkspaceFileName(metadata.fileName)
+  const expected = metadata?.fileName && storedSourceName(metadata.fileName)
   sources.sort((a, b) => a.name.localeCompare(b.name))
   const original = sources.find((entry) => entry.name === expected)
+  const previous = sources.find((entry) => entry.name === metadata?.fileName)
   const legacy = sources.find((entry) => /^source\.[^.]+$/i.test(entry.name))
-  const selected = original ?? legacy ?? sources[0]!
+  const selected = original ?? previous ?? legacy ?? sources[0]!
   return [...mediaDir(mediaId), selected.name]
 }
 
@@ -119,7 +131,7 @@ export async function writeMediaSource(
     // second one under a different name.
     if (await findSourceSegments(root, mediaId)) return
 
-    const path = mediaSourceByFileName(mediaId, fileName ?? 'source.bin')
+    const path = mediaSourceByFileName(mediaId, storedSourceName(fileName ?? 'source.bin'))
     await writeBlob(root, path, blob)
     logger.info(
       `Wrote media source to workspace: ${mediaId} (${path[path.length - 1]}, ${blob.size} bytes)`,

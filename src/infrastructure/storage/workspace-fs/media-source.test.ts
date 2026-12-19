@@ -53,6 +53,25 @@ describe('workspace media on reopen', () => {
     expect(await (await readMediaSource('m'))?.text()).toBe('original')
   })
 
+  it('preserves a case-sensitive original beside the workspace thumbnail', async () => {
+    const root = asHandle(createRoot())
+    setWorkspaceRoot(root)
+    await writeBlob(root, ['media', 'm', 'thumbnail.jpg'], 'preview')
+    await writeBlob(root, ['media', 'm', 'Thumbnail.JPG'], 'original')
+    expect(await (await readMediaSource('m'))?.text()).toBe('original')
+  })
+
+  it.each(['Thumbnail.JPG', 'thumbnail.jpg'])(
+    'keeps an imported %s separate from the preview',
+    async (name) => {
+      const root = asHandle(createRoot())
+      setWorkspaceRoot(root)
+      await writeMediaSource('m', new Blob(['original']), name, { strict: true })
+      await writeBlob(root, ['media', 'm', 'thumbnail.jpg'], 'preview')
+      expect(await (await readMediaSource('m'))?.text()).toBe('original')
+    },
+  )
+
   it('still finds a legacy source when the saved filename is absent', async () => {
     const root = asHandle(createRoot())
     setWorkspaceRoot(root)
