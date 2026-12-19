@@ -49,6 +49,27 @@ function assertDirectiveSuperset(next: string, legacy: string): void {
 }
 
 describe('content security policy', () => {
+  it('does not allow esm.sh or cdn.jsdelivr.net in script-src', () => {
+    for (const policy of [
+      PRODUCTION_CONTENT_SECURITY_POLICY,
+      buildPreviewStagingContentSecurityPolicy(),
+    ]) {
+      const sources = directiveSources(policy, 'script-src')
+      expect(sources.some((source) => source.includes('esm.sh'))).toBe(false)
+      expect(sources.some((source) => source.includes('jsdelivr'))).toBe(false)
+    }
+  })
+
+  it('allows Hugging Face Xet CDN (https://*.hf.co) for model downloads in production and preview/staging', () => {
+    const hfCo = 'https://*.hf.co'
+    for (const policy of [
+      PRODUCTION_CONTENT_SECURITY_POLICY,
+      buildPreviewStagingContentSecurityPolicy(),
+    ]) {
+      expect(directiveSources(policy, 'connect-src')).toContain(hfCo)
+    }
+  })
+
   it('allows the LottieFiles asset CDN for previews and archive downloads', () => {
     const assetOrigin = 'https://assets-v2.lottiefiles.com'
     for (const policy of [

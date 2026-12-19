@@ -692,6 +692,9 @@ export default defineConfig(({ mode }) => ({
       output: {
         manualChunks: (id) => {
           const normalizedId = id.replaceAll('\\', '/')
+          if (normalizedId.endsWith('/src/zod-csp.ts')) {
+            return 'zod-csp'
+          }
           const isWorkspaceGateShell =
             normalizedId.endsWith('/src/features/workspace-gate/workspace-gate.tsx') ||
             normalizedId.endsWith('/src/features/workspace-gate/workspace-gate-splash.tsx') ||
