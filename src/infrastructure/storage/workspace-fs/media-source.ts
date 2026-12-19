@@ -17,8 +17,13 @@
 import { createLogger } from '@/shared/logging/logger'
 
 import { requireWorkspaceRoot } from './root'
-import { listDirectory, readBlob, writeBlob } from './fs-primitives'
-import { mediaDir, mediaSourceByFileName } from './paths'
+import { listDirectory, readBlob, readJson, writeBlob } from './fs-primitives'
+import {
+  mediaDir,
+  mediaMetadataPath,
+  mediaSourceByFileName,
+  sanitizeWorkspaceFileName,
+} from './paths'
 
 const logger = createLogger('WorkspaceFS:MediaSource')
 
@@ -29,25 +34,39 @@ const NON_SOURCE_NAMES = new Set([
   'thumbnail.meta.json',
   'source.link.json',
   'cache',
+  'metadata.json.tmp',
+  '.ds_store',
+  'thumbs.db',
+  'desktop.ini',
 ])
 
-/**
- * Locate the source file for a media entry by scanning the media dir.
- * Returns the segments of the first file that isn't a reserved sibling
- * (metadata, thumbnail, cache dir, or a link descriptor). Works for both
- * the new real-filename layout and the legacy `source.{ext}` layout.
- */
+// On external drives macOS can create a 4 KB AppleDouble file beside each
+// original. These have the same extension but contain no playable media.
+function isSourceName(name: string): boolean {
+  return (
+    !name.startsWith('._') && !name.endsWith('.crswap') && !NON_SOURCE_NAMES.has(name.toLowerCase())
+  )
+}
+
+/** Find original media without relying on the order of directory entries. */
 async function findSourceSegments(
   root: FileSystemDirectoryHandle,
   mediaId: string,
 ): Promise<string[] | null> {
   const entries = await listDirectory(root, mediaDir(mediaId))
-  for (const entry of entries) {
-    if (entry.kind !== 'file') continue
-    if (NON_SOURCE_NAMES.has(entry.name)) continue
-    return [...mediaDir(mediaId), entry.name]
-  }
-  return null
+  const sources = entries.filter((entry) => entry.kind === 'file' && isSourceName(entry.name))
+  if (sources.length === 0) return null
+  if (sources.length === 1) return [...mediaDir(mediaId), sources[0]!.name]
+
+  // Only read metadata when more than one candidate remains. A lone renamed
+  // original or legacy source.{ext} stays readable without an extra disk read.
+  const metadata = await readJson<{ fileName?: string }>(root, mediaMetadataPath(mediaId))
+  const expected = metadata?.fileName && sanitizeWorkspaceFileName(metadata.fileName)
+  sources.sort((a, b) => a.name.localeCompare(b.name))
+  const original = sources.find((entry) => entry.name === expected)
+  const legacy = sources.find((entry) => /^source\.[^.]+$/i.test(entry.name))
+  const selected = original ?? legacy ?? sources[0]!
+  return [...mediaDir(mediaId), selected.name]
 }
 
 /**
