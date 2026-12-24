@@ -221,4 +221,63 @@ describe('content security policy', () => {
     }
     expect(directiveSources(value, 'connect-src')).toContain('https://storage.googleapis.com')
   })
+
+  it('allows Google AdSense origins in production and preview/staging enforcing CSP', () => {
+    const requiredByDirective = {
+      'script-src': [
+        'https://pagead2.googlesyndication.com',
+        'https://*.googlesyndication.com',
+        'https://*.doubleclick.net',
+        'https://*.adtrafficquality.google',
+        'https://www.googleadservices.com',
+        'https://www.google.com',
+        'https://fundingchoicesmessages.google.com',
+      ],
+      'img-src': [
+        'https://pagead2.googlesyndication.com',
+        'https://*.googlesyndication.com',
+        'https://*.doubleclick.net',
+        'https://*.adtrafficquality.google',
+        'https://www.google.com',
+        'https://www.gstatic.com',
+        'https://*.gstatic.com',
+      ],
+      'child-src': [
+        'https://googleads.g.doubleclick.net',
+        'https://*.doubleclick.net',
+        'https://*.googlesyndication.com',
+        'https://*.adtrafficquality.google',
+        'https://www.google.com',
+        'https://fundingchoicesmessages.google.com',
+      ],
+      'frame-src': [
+        'https://googleads.g.doubleclick.net',
+        'https://*.doubleclick.net',
+        'https://*.googlesyndication.com',
+        'https://*.adtrafficquality.google',
+        'https://www.google.com',
+        'https://fundingchoicesmessages.google.com',
+      ],
+      'connect-src': [
+        'https://pagead2.googlesyndication.com',
+        'https://*.googlesyndication.com',
+        'https://*.doubleclick.net',
+        'https://*.adtrafficquality.google',
+        'https://www.google.com',
+        'https://fundingchoicesmessages.google.com',
+      ],
+    }
+
+    for (const policy of [
+      PRODUCTION_CONTENT_SECURITY_POLICY,
+      buildPreviewStagingContentSecurityPolicy(),
+    ]) {
+      for (const [directive, origins] of Object.entries(requiredByDirective)) {
+        const sources = directiveSources(policy, directive)
+        for (const origin of origins) {
+          expect(sources, `${directive} missing ${origin}`).toContain(origin)
+        }
+      }
+    }
+  })
 })
