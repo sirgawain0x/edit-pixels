@@ -15,7 +15,9 @@
     // Vercel serverless OAuth consent & grant management endpoints.
     "api/oauth-consent-context.ts",
     "api/oauth-consent-decision.ts",
-    "api/oauth-connections.ts"
+    "api/oauth-connections.ts",
+    // Vercel serverless shared ad-free membership cookie sync endpoint.
+    "api/ad-free-sync.ts"
   ],
   "ignorePatterns": [
     // Static reachability cannot see URL-loaded assets such as /sw.js
