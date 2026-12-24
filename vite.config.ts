@@ -87,6 +87,28 @@ function serviceWorkerVersionPlugin(): Plugin {
   }
 }
 
+// Emits dist/index-adfree.html by stripping the Google AdSense script from the built
+// index.html so middleware can serve an ad-free shell to active Creative Pass holders.
+function adFreeHtmlPlugin(): Plugin {
+  return {
+    name: 'pixels-adfree-html',
+    apply: 'build',
+    closeBundle() {
+      const distDir = fileURLToPath(new URL('./dist', import.meta.url))
+      const htmlPath = join(distDir, 'index.html')
+      const source = readFileSync(htmlPath, 'utf8')
+      const stripped = source.replace(
+        /<script\b[^>]*src=["']https:\/\/pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[^"']*["'][^>]*>\s*<\/script>\s*/gi,
+        '',
+      )
+      if (stripped === source) {
+        this.warn('adFreeHtmlPlugin: AdSense script tag not found in dist/index.html')
+      }
+      writeFileSync(join(distDir, 'index-adfree.html'), stripped)
+    },
+  }
+}
+
 /** Proxies POST /api/director through the Vercel handler during `vp dev`. */
 // fallow-ignore-next-line complexity
 async function handleDirectorDevRequest(
@@ -639,6 +661,7 @@ export default defineConfig(({ mode }) => ({
     react(),
     tailwindcss(),
     serviceWorkerVersionPlugin(),
+    adFreeHtmlPlugin(),
     contentSecurityPolicyPlugin(),
     directorApiDevPlugin(),
   ]),

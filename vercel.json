@@ -89,6 +89,9 @@
     },
     "api/oauth-connections.ts": {
       "maxDuration": 30
+    },
+    "api/ad-free-sync.ts": {
+      "maxDuration": 15
     }
   },
   "rewrites": [
