@@ -171,12 +171,47 @@ function WalletContextInner({ children }: { children: ReactNode }) {
 
   const smartAccountAddress = boundSmartAccountAddress(provisionedAccount, coreSmartWalletClient)
 
+  useEffect(() => {
+    if (!ready) return
+    const AD_FREE_COOKIE_RE = /(?:^|;\s*)crtv_ad_free=1(?:;|$)/
+    if (!authenticated || !user?.id) {
+      if (AD_FREE_COOKIE_RE.test(document.cookie)) {
+        void fetch('/api/ad-free-sync', { method: 'DELETE', credentials: 'same-origin' }).catch(
+          () => undefined,
+        )
+      }
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      try {
+        const token = await getAccessToken()
+        if (!token || cancelled) return
+        await fetch('/api/ad-free-sync', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            smartAccountAddress: smartAccountAddress ?? undefined,
+          }),
+          credentials: 'same-origin',
+        })
+      } catch {
+        // Non-fatal: keep normal experience on transient error.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [ready, authenticated, user?.id, smartAccountAddress, getAccessToken])
+
   const smartWalletClient = useMemo<SmartWalletClient | null>(() => {
     if (!coreSmartWalletClient) return null
-    return coreSmartWalletClient
-      .extend((client) =>
-        bindSwapActionsToSmartAccount(client, smartAccountAddress),
-      ) as SmartWalletClient
+    return coreSmartWalletClient.extend((client) =>
+      bindSwapActionsToSmartAccount(client, smartAccountAddress),
+    ) as SmartWalletClient
   }, [coreSmartWalletClient, smartAccountAddress])
 
   useEffect(() => {
