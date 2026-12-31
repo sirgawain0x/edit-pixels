@@ -26,29 +26,41 @@ const response = (data: unknown, status = 200) =>
 function visible({ owner: _owner, tasks: _tasks, receipt: _receipt, ...order }: Batch) {
   return order
 }
-function eligible(owner: string, request: Request) {
-  const country = request.headers.get('x-vercel-ip-country')
-  const region = request.headers.get('x-vercel-ip-country-region')
-  return (
-    process.env.TAKES_ENABLED === '1' &&
-    !!process.env.VERCEL &&
-    country === 'US' &&
-    !!region &&
-    /^[A-Z]{2}$/.test(region) &&
-    !['TX', 'IL'].includes(region) &&
-    process.env.TAKES_PILOT_SIGNERS?.toLowerCase().split(',').includes(owner) &&
-    !!process.env.TAKES_ORIGIN &&
-    !!process.env.TAKES_TASK_IDENTITY &&
-    !!process.env.TAKES_REGION &&
-    !!process.env.MUSE_API_KEY &&
-    !!process.env.TAKES_WORKER_URL &&
-    !!process.env.TAKES_BUCKET &&
-    !!process.env.TAKES_GEMINI_MODEL
+function hasTakeRuntimeEnv() {
+  return Boolean(
+    process.env.TAKES_ORIGIN &&
+    process.env.TAKES_TASK_IDENTITY &&
+    process.env.TAKES_REGION &&
+    process.env.MUSE_API_KEY &&
+    process.env.TAKES_WORKER_URL &&
+    process.env.TAKES_BUCKET &&
+    process.env.TAKES_GEMINI_MODEL,
   )
 }
-export async function GET(request: Request) {
+function isEligibleLocation(request: Request) {
+  const country = request.headers.get('x-vercel-ip-country')
+  const region = request.headers.get('x-vercel-ip-country-region') ?? ''
+  return country === 'US' && /^[A-Z]{2}$/.test(region) && !['TX', 'IL'].includes(region)
+}
+function eligible(owner: string, request: Request) {
+  const invited = process.env.TAKES_PILOT_SIGNERS?.toLowerCase().split(',') ?? []
+  return (
+    process.env.TAKES_ENABLED === '1' &&
+    Boolean(process.env.VERCEL) &&
+    isEligibleLocation(request) &&
+    invited.includes(owner) &&
+    hasTakeRuntimeEnv()
+  )
+}
+async function handleMediaRequest(request: Request) {
   const token = z.uuid().safeParse(new URL(request.url).searchParams.get('media'))
-  return token.success ? serve(token.data) : new Response(null, { status: 404 })
+  return token.success ? serve(token.data, request) : new Response(null, { status: 404 })
+}
+export function GET(request: Request) {
+  return handleMediaRequest(request)
+}
+export function HEAD(request: Request) {
+  return handleMediaRequest(request)
 }
 
 type Body = Record<string, unknown>
@@ -102,40 +114,61 @@ async function settle(existing: Batch, owner: string, body: Body) {
 
   return commitSettlement(id, owner, receipt)
 }
-async function commitSettlement(id: string, owner: string, receipt?: string) {
-  const paid = await mutate(id, owner, (b, a) => {
-    if (b.state === 'paid' || b.state === 'complete') return
-    if (b.state !== 'reserved' || (!receipt && Date.now() > b.expires))
-      throw new Error('Reservation expired')
-    if (a.reservation?.id !== id || BigInt(a.balance) < BigInt(b.applied)) {
-      // A delayed transfer arrived after a new checkout acquired the balance.
-      // Restore the actual transfer only. The old reservation was never debited.
-      if (!receipt) throw new Error('Reservation expired')
-      b.receipt = receipt
-      b.state = 'credited'
-      a.balance = String(BigInt(a.balance) + BigInt(b.due))
-      return
-    }
-    a.balance = String(BigInt(a.balance) - BigInt(b.applied))
-    delete a.reservation
-    b.settledAt = Date.now()
+function isSettled(state: Batch['state']) {
+  return state === 'paid' || state === 'complete' || state === 'credited'
+}
+function applySettlement(b: Batch, a: Account, id: string, receipt?: string) {
+  if (isSettled(b.state)) return
+  if (b.state !== 'reserved' || (!receipt && Date.now() > b.expires))
+    throw new Error('Reservation expired')
+  if (a.reservation?.id !== id || BigInt(a.balance) < BigInt(b.applied)) {
+    // A delayed transfer arrived after a new checkout acquired the balance.
+    // Restore the actual transfer only. The old reservation was never debited.
+    if (!receipt) throw new Error('Reservation expired')
     b.receipt = receipt
-    b.state = 'paid'
-  })
+    b.state = 'credited'
+    a.balance = String(BigInt(a.balance) + BigInt(b.due))
+    return
+  }
+  a.balance = String(BigInt(a.balance) - BigInt(b.applied))
+  delete a.reservation
+  b.settledAt = Date.now()
+  b.receipt = receipt
+  b.state = 'paid'
+}
+async function commitSettlement(id: string, owner: string, receipt?: string) {
+  const paid = await mutate(id, owner, (b, a) => applySettlement(b, a, id, receipt))
   if (paid.state === 'paid')
     await dispatch(paid).catch(() => console.warn('Pending task dispatch', id))
   return response(visible(paid))
 }
 
+function applyReservation(b: Batch, a: Account, id: string) {
+  if (b.state !== 'quoted' || b.expires <= Date.now() + 15000) throw new Error('Stale quote')
+  const otherPending = a.reservation && a.reservation.id !== id && a.reservation.until > Date.now()
+  if (otherPending) throw new Error('Another checkout pending')
+  const total = BigInt(b.due) + BigInt(b.applied)
+  if (applyBalance(total, BigInt(a.balance)).applied !== b.applied) throw new Error('Refresh quote')
+  b.state = 'reserved'
+  b.reservedAt = Date.now()
+  a.reservation = { id, amount: b.applied, until: b.expires + 600000 }
+}
+function isReservableQuote(
+  quote: Batch | undefined,
+  owner: string,
+): quote is Batch & { retailUsdc6: number } {
+  return Boolean(quote && quote.owner === owner && quote.retailUsdc6 && quote.state === 'quoted')
+}
+function hasTreasuryMatch(quote: Batch, body: Body) {
+  if (BigInt(quote.due) <= 0n) return true
+  const treasury = getDirectorTreasury()?.toLowerCase()
+  return Boolean(treasury && body.treasury === treasury)
+}
 async function reserve(body: Body, owner: string) {
   const id = z.uuid().parse(body.id)
   const quote = (await read<Batch>(orderKey(id)))?.value
-  if (!quote || quote.owner !== owner || !quote.retailUsdc6 || quote.state !== 'quoted')
-    return response({ error: 'Refresh your quote' }, 409)
-  if (
-    BigInt(quote.due) > 0n &&
-    (!getDirectorTreasury() || body.treasury !== getDirectorTreasury()?.toLowerCase())
-  )
+  if (!isReservableQuote(quote, owner)) return response({ error: 'Refresh your quote' }, 409)
+  if (!hasTreasuryMatch(quote, body))
     return response({ error: 'Treasury configuration mismatch' }, 409)
   await validateSettlementAgainstQuote({
     estimatedUsdc6: quote.retailUsdc6,
@@ -144,16 +177,7 @@ async function reserve(body: Body, owner: string) {
     slippageBps: quote.slippageBps ?? 0,
   })
 
-  const order = await mutate(id, owner, (b, a) => {
-    if (b.state !== 'quoted' || b.expires <= Date.now() + 15000) throw new Error('Stale quote')
-    if (a.reservation && a.reservation.id !== id && a.reservation.until > Date.now())
-      throw new Error('Another checkout pending')
-    if (applyBalance(BigInt(b.due) + BigInt(b.applied), BigInt(a.balance)).applied !== b.applied)
-      throw new Error('Refresh quote')
-    b.state = 'reserved'
-    b.reservedAt = Date.now()
-    a.reservation = { id, amount: b.applied, until: b.expires + 600000 }
-  })
+  const order = await mutate(id, owner, (b, a) => applyReservation(b, a, id))
   return response(visible(order))
 }
 
@@ -236,12 +260,6 @@ export async function POST(request: Request) {
   if (limited) return limited
   try {
     if (action === 'status' || action === 'confirm') return await orderAction(body, owner)
-    if (!eligible(owner, request))
-      return response({ error: 'Muse pilot unavailable for this account or region' }, 403)
-    if (action === 'upload' && body.approved === true) {
-      const size = z.number().int().positive().max(100000000).parse(body.bytes)
-      return response(await beginUpload(owner, size, new URL(request.url).origin))
-    }
     if (action === 'cancel') {
       const id = z.uuid().parse(body.id)
       await mutate(id, owner, (b, a) => {
@@ -250,6 +268,12 @@ export async function POST(request: Request) {
         b.state = 'quoted'
       })
       return response({ ok: true })
+    }
+    if (!eligible(owner, request))
+      return response({ error: 'Muse pilot unavailable for this account or region' }, 403)
+    if (action === 'upload' && body.approved === true) {
+      const size = z.number().int().positive().max(100000000).parse(body.bytes)
+      return response(await beginUpload(owner, size, new URL(request.url).origin))
     }
 
     if (action === 'reserve') return await reserve(body, owner)

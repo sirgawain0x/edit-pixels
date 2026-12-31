@@ -1,5 +1,5 @@
-import { beforeEach, expect, it, vi } from 'vitest'
-import { POST } from '../director-takes.js'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import { GET, HEAD, POST } from '../director-takes.js'
 import type { Account, Batch } from './store.js'
 const id = 'e72e1b35-b2e7-4d52-9dca-857205fbcaf7'
 const owner = '0x' + '4'.repeat(40)
@@ -22,6 +22,14 @@ vi.mock('../director-billing.js', () => ({
 }))
 vi.mock('../_payment-ledger.js', () => ({
   claimPaymentTxLogForPurpose: (...args: unknown[]) => claim(...args),
+}))
+const serveMock = vi.fn()
+vi.mock('./media.js', () => ({
+  serve: (...args: unknown[]) => serveMock(...args),
+  beginUpload: vi.fn(),
+  mediaLink: vi.fn(),
+  outputName: vi.fn(),
+  validateSource: vi.fn(),
 }))
 vi.mock('./worker.js', () => ({ dispatch: () => dispatch() }))
 vi.mock('./store.js', () => ({
@@ -114,4 +122,53 @@ it('credits a delayed transfer once when a different checkout has reserved the b
   expect(account.balance).toBe('30')
   expect(account.reservation!.id).toBe('other')
   expect(dispatch).not.toHaveBeenCalled()
+})
+
+it('treats confirm retries on an already-credited order as idempotent', async () => {
+  batch.state = 'credited'
+  const res = await confirm()
+  expect(res.ok).toBe(true)
+  expect((await res.json()).state).toBe('credited')
+  expect(dispatch).not.toHaveBeenCalled()
+})
+
+it('allows cancelling an unpaid reservation even when admissions are paused', async () => {
+  delete process.env.TAKES_ENABLED
+  const res = await POST(
+    new Request('https://example.test', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'cancel', id }),
+    }),
+  )
+  expect(res.ok).toBe(true)
+  expect(batch.state).toBe('quoted')
+  expect(account.reservation).toBeUndefined()
+})
+
+it('delegates GET and HEAD media requests with Range support to serve()', async () => {
+  const mediaToken = '11111111-1111-4111-8111-111111111111'
+  serveMock.mockImplementation(async (_token: string, req?: Request) => {
+    return new Response(req?.method === 'HEAD' ? null : 'bytes', {
+      status: req?.headers.get('range') ? 206 : 200,
+    })
+  })
+  const getReq = new Request(`https://example.test/api/director-takes?media=${mediaToken}`, {
+    method: 'GET',
+    headers: { Range: 'bytes=0-4' },
+  })
+  const getRes = await GET(getReq)
+  expect(getRes.status).toBe(206)
+  expect(serveMock).toHaveBeenCalledWith(mediaToken, getReq)
+
+  const headReq = new Request(`https://example.test/api/director-takes?media=${mediaToken}`, {
+    method: 'HEAD',
+  })
+  const headRes = await HEAD(headReq)
+  expect(headRes.status).toBe(200)
+  expect(await headRes.text()).toBe('')
+  expect(serveMock).toHaveBeenCalledWith(mediaToken, headReq)
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
 })

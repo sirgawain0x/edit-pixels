@@ -30,7 +30,7 @@ export interface Account {
   balance: string
   reservation?: { id: string; amount: string; until: number }
 }
-class Conflict extends Error {}
+export class Conflict extends Error {}
 export async function google(url: string, init: RequestInit = {}) {
   const response = await fetch(url, {
     ...init,

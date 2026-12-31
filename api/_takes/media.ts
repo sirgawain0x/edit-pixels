@@ -38,17 +38,28 @@ export async function mediaLink(name: string) {
   await redis.set('takes:media:' + token, name, { ex: 900 })
   return process.env.TAKES_ORIGIN + '/api/director-takes?media=' + token
 }
-export async function serve(token: string) {
+function copyMediaHeaders(source: Headers) {
+  const headers: Record<string, string> = {
+    'Cache-Control': 'private, no-store',
+    'Content-Type': 'video/mp4',
+    'X-Content-Type-Options': 'nosniff',
+  }
+  for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+    const value = source.get(name)
+    if (value) headers[name] = value
+  }
+  return headers
+}
+export async function serve(token: string, request?: Request) {
   const name = await (await getRedis())?.get<string>('takes:media:' + token)
   if (!name) return new Response(null, { status: 404 })
-  const res = await google(uri(name) + '?alt=media')
-  return new Response(res.body, {
-    headers: {
-      'Cache-Control': 'private, no-store',
-      'Content-Type': 'video/mp4',
-      'X-Content-Type-Options': 'nosniff',
-    },
+  const range = request?.headers.get('range')
+  const res = await google(uri(name) + '?alt=media', {
+    headers: range ? { Range: range } : undefined,
   })
+  const headers = copyMediaHeaders(res.headers)
+  const body = request?.method === 'HEAD' ? null : res.body
+  return new Response(body, { status: res.status, headers })
 }
 export async function clean(name: string) {
   await google(uri(name), { method: 'DELETE' })

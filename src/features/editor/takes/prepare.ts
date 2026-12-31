@@ -4,25 +4,27 @@ import { resolveMediaUrl } from '../deps/media-library'
 import { useTimelineStore, useKeyframesStore } from '../deps/timeline-store'
 import { useProjectStore } from '../deps/projects'
 
+function targetDimensions(width: number, height: number) {
+  if (width === height) return { ratio: '1:1' as const, resolution: { width: 720, height: 720 } }
+  if (width > height) return { ratio: '16:9' as const, resolution: { width: 1280, height: 720 } }
+  return { ratio: '9:16' as const, resolution: { width: 720, height: 1280 } }
+}
 function geometry(clip: VideoItem, edited: boolean) {
   const project = useProjectStore.getState().currentProject?.metadata
   const width = (edited ? project?.width : clip.sourceWidth) ?? 1280
   const height = (edited ? project?.height : clip.sourceHeight) ?? 720
-  const landscape = width > height
-  const ratio = width === height ? '1:1' : landscape ? '16:9' : '9:16'
-  const resolution = { width: landscape ? 1280 : 720, height: height > width ? 1280 : 720 }
-
-  return { width, height, resolution, ratio }
+  return { width, height, ...targetDimensions(width, height) }
+}
+function selectionSeconds(clip: VideoItem, edited: boolean, fps: number, start: number) {
+  if (edited) return clip.durationInFrames / fps
+  if (clip.sourceEnd !== undefined) return clip.sourceEnd / (clip.sourceFps ?? fps) - start
+  return (clip.durationInFrames * (clip.speed ?? 1)) / fps
 }
 function selection(clip: VideoItem, edited: boolean, fps: number) {
-  const start = (clip.sourceStart ?? clip.trimStart ?? 0) / (clip.sourceFps ?? fps)
-  const seconds = edited
-    ? clip.durationInFrames / fps
-    : clip.sourceEnd !== undefined
-      ? clip.sourceEnd / (clip.sourceFps ?? fps) - start
-      : (clip.durationInFrames * (clip.speed ?? 1)) / fps
+  const startFrame = clip.sourceStart ?? clip.trimStart ?? 0
+  const start = startFrame / (clip.sourceFps ?? fps)
+  const seconds = selectionSeconds(clip, edited, fps, start)
   if (seconds < 4 || seconds > 30) throw new Error('Choose a clip between 4 and 30 seconds.')
-
   return { start, seconds }
 }
 export async function prepare(clip: VideoItem, version: 'edited' | 'original') {

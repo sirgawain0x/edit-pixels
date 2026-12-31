@@ -4,8 +4,45 @@ import { getVertexProject } from '../_vertex-auth.js'
 import { getRedis } from '../_redis-client.js'
 import { canRun, reconcile } from './order.js'
 import { clean, inputName } from './media.js'
-import { google, mutate, pending, type Batch } from './store.js'
+import { Conflict, google, mutate, pending, type Batch } from './store.js'
 import { poll, submit, review, Rejected, Throttled } from './providers.js'
+
+async function enqueueTask(order: Batch, line: Batch['lines'][number], now: number) {
+  const parent =
+    'projects/' +
+    getVertexProject() +
+    '/locations/' +
+    process.env.TAKES_REGION +
+    '/queues/takes-' +
+    line.service
+  const name =
+    parent +
+    '/tasks/' +
+    createHash('sha256')
+      .update(order.id + line.id + Math.floor(now / 15000))
+      .digest('hex')
+  const audience = process.env.TAKES_WORKER_URL
+  const task = {
+    name,
+    httpRequest: {
+      httpMethod: 'POST',
+      url: audience + '/work',
+      headers: { 'Content-Type': 'application/json' },
+      oidcToken: { serviceAccountEmail: process.env.TAKES_TASK_IDENTITY, audience },
+      body: Buffer.from(JSON.stringify({ id: order.id, lineId: line.id })).toString('base64'),
+    },
+  }
+  try {
+    await google('https://cloudtasks.googleapis.com/v2/' + parent + '/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task }),
+    })
+  } catch (error) {
+    if (error instanceof Conflict) return
+    throw error
+  }
+}
 
 export async function dispatch(order: Batch) {
   const now = Date.now()
@@ -13,78 +50,74 @@ export async function dispatch(order: Batch) {
     const task = order.tasks[line.id]
     return canRun(order, line) && (!task || Math.max(task.lease ?? 0, task.retryAt ?? 0) <= now)
   })
-  await Promise.all(
-    jobs.map(async (line) => {
-      const parent =
-        'projects/' +
-        getVertexProject() +
-        '/locations/' +
-        process.env.TAKES_REGION +
-        '/queues/takes-' +
-        line.service
-      const name =
-        parent +
-        '/tasks/' +
-        createHash('sha256')
-          .update(order.id + line.id + Math.floor(now / 15000))
-          .digest('hex')
-      const audience = process.env.TAKES_WORKER_URL
-      const task = {
-        name,
-        httpRequest: {
-          httpMethod: 'POST',
-          url: audience + '/work',
-          headers: { 'Content-Type': 'application/json' },
-          oidcToken: { serviceAccountEmail: process.env.TAKES_TASK_IDENTITY, audience },
-          body: Buffer.from(JSON.stringify({ id: order.id, lineId: line.id })).toString('base64'),
-        },
-      }
-      await google('https://cloudtasks.googleapis.com/v2/' + parent + '/tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ task }),
-      })
-    }),
-  )
+  await Promise.all(jobs.map((line) => enqueueTask(order, line, now)))
 }
+
+function resetOverdueLine(b: Batch, line: Batch['lines'][number], now: number) {
+  const task = (b.tasks[line.id] ??= {})
+  if (line.service !== 'review') {
+    line.state = 'uncertain'
+    return true
+  }
+  task.lease = 0
+  task.attempts = (task.attempts ?? 0) + 1
+  if (task.attempts >= 5) {
+    line.state = 'failed'
+  } else {
+    line.state = 'waiting'
+    task.retryAt = now + Math.min(300000, 10000 * 2 ** task.attempts)
+  }
+  return false
+}
+
 export async function sweep() {
+  const now = Date.now()
   for (const order of await pending()) {
     const overdue = order.lines.filter(
-      (x) => x.state === 'submitting' && (order.tasks[x.id]?.lease ?? 0) < Date.now(),
+      (x) => x.state === 'submitting' && (order.tasks[x.id]?.lease ?? 0) < now,
     )
     if (overdue.length) {
-      await mutate(order.id, undefined, (b) => {
-        for (const line of b.lines)
-          if (line.state === 'submitting' && (b.tasks[line.id]?.lease ?? 0) < Date.now())
-            line.state = 'uncertain'
+      const quarantined: string[] = []
+      await mutate(order.id, undefined, (b, account) => {
+        for (const line of b.lines) {
+          if (line.state === 'submitting' && (b.tasks[line.id]?.lease ?? 0) < now) {
+            if (resetOverdueLine(b, line, now)) quarantined.push(line.id)
+          }
+        }
+        account.balance = String(BigInt(account.balance) + reconcile(b))
+        recordPerformance(b, account, now)
       })
-      console.error(
-        'Reconcile submission',
-        order.id,
-        overdue.map((l) => l.id),
-      )
+      if (quarantined.length) console.error('Reconcile submission', order.id, quarantined)
     }
     await dispatch(order).catch(() => console.warn('Queue pending', order.id))
   }
+}
+
+type RedisHandle = NonNullable<Awaited<ReturnType<typeof getRedis>>>
+
+function serviceLimit(service: Batch['lines'][number]['service']) {
+  const fallback = service === 'muse' ? 8 : 30
+  const raw = service === 'muse' ? process.env.TAKES_MUSE_RPM : process.env.TAKES_OTHER_RPM
+  return Number(raw || fallback)
+}
+
+async function incrementWindowCounter(redis: RedisHandle, key: string, limit: number) {
+  const count = await redis.incr(key)
+  if (count === 1) await redis.expire(key, 120)
+  return count <= limit
 }
 
 async function capacity(order: Batch, line: Batch['lines'][number], now: number) {
   const redis = await getRedis().catch(() => null)
   if (!redis) throw new Error('Limiter unavailable')
   const key = 'takes:budget:' + line.service + ':' + Math.floor(now / 60000)
-  const accountKey = key + ':' + order.owner
-  const personal = await redis.incr(accountKey)
-  if (personal === 1) await redis.expire(accountKey, 120)
-  if (personal > Number(process.env.TAKES_ACCOUNT_RPM || 6)) throw new Throttled('60')
-  const count = await redis.incr(key)
-  if (count === 1) await redis.expire(key, 120)
-  const limit =
-    line.service === 'muse'
-      ? Number(process.env.TAKES_MUSE_RPM || 8)
-      : Number(process.env.TAKES_OTHER_RPM || 30)
-  if (!(count <= limit) || (await redis.get('takes:pause:' + line.service)))
+  const accountLimit = Number(process.env.TAKES_ACCOUNT_RPM || 6)
+  if (!(await incrementWindowCounter(redis, key + ':' + order.owner, accountLimit))) {
     throw new Throttled('60')
-
+  }
+  const withinGlobal = await incrementWindowCounter(redis, key, serviceLimit(line.service))
+  const paused = await redis.get('takes:pause:' + line.service)
+  if (!withinGlobal || paused) throw new Throttled('60')
   return redis
 }
 async function execute(order: Batch, lineId: string, redis: Awaited<ReturnType<typeof capacity>>) {
