@@ -14,7 +14,7 @@ import {
   type LocalGemmaWorkerLike,
 } from './local-gemma/local-gemma-engine'
 import { buildLocalDraftMessages, type LocalDraftContext } from './local-gemma/local-gemma-prompts'
-import type { DirectorMode, LocalGemmaStatus } from './local-gemma/local-gemma-types'
+import type { DirectorMode, LocalGemmaStatus, ModelTransfer } from './local-gemma/local-gemma-types'
 
 type DirectorPhase = 'idle' | 'streaming'
 
@@ -105,6 +105,7 @@ interface DirectorState {
   localStatus: LocalGemmaStatus
   localCached: boolean
   localProgress: number
+  localTransfer: ModelTransfer | null
   localProgressFile: string | null
   /** Stable key for the active conversation before the server assigns a sessionId. */
   activeKey: string
@@ -384,6 +385,7 @@ export const useDirectorStore = create<DirectorState>((set, get) => ({
   localStatus: 'idle',
   localCached: false,
   localProgress: 0,
+  localTransfer: null,
   localProgressFile: null,
   activeKey: newId(),
   parkedConversations: [],
@@ -410,7 +412,13 @@ export const useDirectorStore = create<DirectorState>((set, get) => ({
     ) {
       return
     }
-    set({ localStatus: 'downloading', localProgress: 0, localProgressFile: null, lastError: null })
+    set({
+      localStatus: 'downloading',
+      localProgress: 0,
+      localTransfer: null,
+      localProgressFile: null,
+      lastError: null,
+    })
     try {
       await preloadLocalGemmaModel({
         modelId: options?.modelId,
@@ -419,11 +427,18 @@ export const useDirectorStore = create<DirectorState>((set, get) => ({
           set({
             localStatus: info.status,
             localProgress: info.progress,
+            localTransfer: info.transfer ?? null,
             localProgressFile: info.file ?? null,
           })
         },
       })
-      set({ localStatus: 'ready', localCached: true, localProgress: 100, localProgressFile: null })
+      set({
+        localStatus: 'ready',
+        localCached: true,
+        localProgress: 100,
+        localTransfer: null,
+        localProgressFile: null,
+      })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to download Gemma 4 weights.'
       set({ localStatus: 'error', lastError: message })
@@ -570,6 +585,7 @@ export const useDirectorStore = create<DirectorState>((set, get) => ({
           set({
             localStatus: info.status,
             localProgress: info.progress,
+            localTransfer: info.transfer ?? null,
             localProgressFile: info.file ?? null,
           })
         },
@@ -580,7 +596,13 @@ export const useDirectorStore = create<DirectorState>((set, get) => ({
           }))
         },
       })
-      set({ localStatus: 'ready', localCached: true, localProgress: 100, localProgressFile: null })
+      set({
+        localStatus: 'ready',
+        localCached: true,
+        localProgress: 100,
+        localTransfer: null,
+        localProgressFile: null,
+      })
       finalizeAssistantReply(set, get, 'local')
     } catch (error) {
       if (controller.signal.aborted) {

@@ -11,11 +11,17 @@ export interface LocalGemmaChatTurn {
   content: string
 }
 
+export interface ModelTransfer {
+  bytes: number
+  size?: number
+}
+
 export interface LocalGemmaProgress {
   status: LocalGemmaStatus
   /** 0..100 download progress when downloading weights. */
   progress: number
   file?: string
+  transfer?: ModelTransfer
 }
 
 export type LocalGemmaWorkerRequest =
@@ -43,6 +49,7 @@ export type LocalGemmaWorkerResponse =
       status: LocalGemmaStatus
       progress: number
       file?: string
+      transfer?: ModelTransfer
     }
   | {
       type: 'token'

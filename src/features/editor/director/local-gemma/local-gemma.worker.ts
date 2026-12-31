@@ -1,3 +1,4 @@
+import { createDownloadReporter } from './download-progress'
 /**
  * Dedicated Web Worker running on-device Gemma 4 (4-bit ONNX/WebGPU) via
  * `@huggingface/transformers` + `onnxruntime-web`.
@@ -19,14 +20,6 @@ env.useBrowserCache = true
 env.allowLocalModels = false
 configureTransformersOrtWasmPaths(env)
 
-interface ProgressPayload {
-  status?: string
-  file?: string
-  progress?: number
-  loaded?: number
-  total?: number
-}
-
 let loadedModelId: string | null = null
 let processorPromise: Promise<Awaited<ReturnType<typeof AutoProcessor.from_pretrained>>> | null =
   null
@@ -44,33 +37,13 @@ async function ensureModelLoaded(modelId: string, requestId: string) {
   if (loadedModelId !== modelId || !processorPromise || !modelPromise) {
     loadedModelId = modelId
 
-    const progressCallback = (info: ProgressPayload) => {
-      const pct =
-        typeof info.progress === 'number' && Number.isFinite(info.progress)
-          ? Math.max(0, Math.min(100, Math.round(info.progress)))
-          : info.total && info.loaded
-            ? Math.max(0, Math.min(100, Math.round((info.loaded / info.total) * 100)))
-            : 0
-      const status =
-        info.status === 'ready'
-          ? 'ready'
-          : info.status === 'progress' || info.status === 'download'
-            ? 'downloading'
-            : 'loading'
-      post({
-        type: 'progress',
-        requestId,
-        status,
-        progress: pct,
-        file: info.file,
-      })
-    }
+    const progressCallback = createDownloadReporter((progress) => {
+      post({ type: 'progress', requestId, ...progress })
+    })
 
     post({ type: 'progress', requestId, status: 'downloading', progress: 0 })
 
-    processorPromise = AutoProcessor.from_pretrained(modelId, {
-      progress_callback: progressCallback,
-    })
+    processorPromise = AutoProcessor.from_pretrained(modelId)
     modelPromise = Gemma4ForConditionalGeneration.from_pretrained(modelId, {
       dtype: 'q4f16',
       device: 'webgpu',

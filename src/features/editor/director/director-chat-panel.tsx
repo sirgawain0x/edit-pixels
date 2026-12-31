@@ -74,6 +74,19 @@ const SUGGESTIONS: { key: string; text: string; label: string }[] = [
   },
 ]
 
+function localSetupLabel(
+  localStatus: string,
+  t: (key: string, opts?: { defaultValue: string }) => string,
+): string | null {
+  if (localStatus === 'loading') {
+    return t('director.status.initializing', { defaultValue: 'Initializing' })
+  }
+  if (localStatus === 'downloading') {
+    return t('director.status.downloading', { defaultValue: 'Downloading' })
+  }
+  return null
+}
+
 function statusLabel(
   phase: string,
   streamingText: string,
@@ -84,8 +97,9 @@ function statusLabel(
   t: (key: string, opts?: { defaultValue: string }) => string,
 ): string {
   if (paying) return t('director.status.paying', { defaultValue: 'Paying' })
-  if (isLocalMode && ['downloading', 'loading'].includes(localStatus)) {
-    return t('director.status.downloading', { defaultValue: 'Downloading' })
+  if (isLocalMode) {
+    const setup = localSetupLabel(localStatus, t)
+    if (setup) return setup
   }
   if (phase !== 'streaming') {
     return t('director.status.ready', { defaultValue: 'Ready' })
@@ -306,7 +320,7 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
   const localStatus = useDirectorStore((s) => s.localStatus)
   const localCached = useDirectorStore((s) => s.localCached)
   const localProgress = useDirectorStore((s) => s.localProgress)
-  const localProgressFile = useDirectorStore((s) => s.localProgressFile)
+  const localTransfer = useDirectorStore((s) => s.localTransfer)
   const reportLocalError = useDirectorStore((s) => s.reportLocalError)
   const localSupport = useMemo(() => detectLocalGemmaSupport(), [])
   const isLocalMode = mode === 'local'
@@ -728,7 +742,7 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
               ? t('director.identity.paying', { defaultValue: 'Confirming CRTVAI payment…' })
               : isLocalMode && (localStatus === 'downloading' || localStatus === 'loading')
                 ? t('director.identity.localDownloading', {
-                    defaultValue: `Downloading Gemma 4 (${localProgress}%) · one-time local cache`,
+                    defaultValue: 'Gemma 4 · Saved in this browser after setup',
                   })
                 : phase !== 'idle'
                   ? isLocalMode
@@ -805,7 +819,7 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
         localStatus={localStatus}
         localCached={localCached}
         localProgress={localProgress}
-        localProgressFile={localProgressFile}
+        localTransfer={localTransfer}
         disabled={phase !== 'idle' || paying}
       />
 
@@ -969,7 +983,7 @@ export const DirectorChatPanel = memo(function DirectorChatPanel() {
             {isLocalMode
               ? localStatus === 'downloading' || localStatus === 'loading'
                 ? t('director.status.localDownloading', {
-                    defaultValue: `Downloading Gemma 4 (${localProgress}%) — grab a coffee, cached after first run…`,
+                    defaultValue: 'Preparing Gemma 4 for your draft…',
                   })
                 : t('director.status.localWarmup', {
                     defaultValue: 'Drafting locally with Gemma 4 on WebGPU…',

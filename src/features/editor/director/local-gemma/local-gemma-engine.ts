@@ -175,6 +175,7 @@ function requestLocalGemma(
         status: payload.status,
         progress: payload.progress,
         file: payload.file,
+        transfer: payload.transfer,
       })
     }
 

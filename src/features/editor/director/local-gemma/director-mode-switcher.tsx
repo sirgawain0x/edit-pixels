@@ -4,9 +4,10 @@
  * - Cloud Pro (Vertex Gemini 3.8 Flash · full ADK swarm · CRTVAI)
  */
 
+import { useEffect, useState } from 'react'
 import { CheckCircle2, Cloud, Cpu, Download } from 'lucide-react'
 import { cn } from '@/shared/ui/cn'
-import type { DirectorMode, LocalGemmaStatus } from './local-gemma-types'
+import type { DirectorMode, LocalGemmaStatus, ModelTransfer } from './local-gemma-types'
 
 interface DirectorModeSwitcherProps {
   mode: DirectorMode
@@ -17,7 +18,7 @@ interface DirectorModeSwitcherProps {
   localStatus: LocalGemmaStatus
   localCached: boolean
   localProgress: number
-  localProgressFile: string | null
+  localTransfer: ModelTransfer | null
   disabled?: boolean
 }
 
@@ -47,38 +48,80 @@ function ModeStatusLabel({
       </>
     )
   }
-  return <>Gemma 4 · ~2 GB cache</>
+  return <>Gemma 4 · Local</>
+}
+
+const formatMB = (value: number) =>
+  (value / 1e6).toLocaleString(undefined, { maximumFractionDigits: 1 })
+
+function downloadBarLabel(initializing: boolean, bytes: number | undefined) {
+  if (initializing) return 'Starting Gemma 4 on WebGPU…'
+  return bytes ? 'Downloading Gemma 4' : 'Preparing download…'
+}
+
+function formatTransferText(transfer: ModelTransfer | null) {
+  if (!transfer) return 'Checking model files…'
+  const totalText = transfer.size ? ' of ' + formatMB(transfer.size) : ''
+  return `${formatMB(transfer.bytes)}${totalText} MB`
+}
+
+function useDownloadStall(initializing: boolean, bytes: number | undefined) {
+  const [stalledAt, setStalledAt] = useState<number | null>(null)
+  const key = bytes ?? 0
+  useEffect(() => {
+    if (initializing) return
+    const timer = setTimeout(() => setStalledAt(key), 15000)
+    return () => clearTimeout(timer)
+  }, [key, initializing])
+  return !initializing && stalledAt === key
+}
+
+function DownloadProgressTrack({ percent }: { percent: number | undefined }) {
+  return (
+    <div
+      role="progressbar"
+      aria-label="Gemma 4 download"
+      aria-valuenow={percent}
+      className="h-2 w-full overflow-hidden rounded-full bg-muted-foreground/25"
+    >
+      <div
+        className={cn(
+          'h-full rounded-full bg-emerald-400 motion-safe:transition-[width] duration-200',
+          percent === undefined && 'motion-safe:animate-pulse',
+        )}
+        style={{ width: percent === undefined ? '100%' : `${percent}%` }}
+      />
+    </div>
+  )
 }
 
 function LocalDownloadProgressBar({
   localStatus,
   localProgress,
-  localProgressFile,
+  localTransfer,
 }: {
   localStatus: LocalGemmaStatus
   localProgress: number
-  localProgressFile: string | null
+  localTransfer: ModelTransfer | null
 }) {
-  const fileSuffix = localProgressFile ? ` (${localProgressFile})` : ''
-  const label =
-    localStatus === 'downloading'
-      ? `Downloading Gemma 4${fileSuffix} · grab a coffee, cached after first run`
-      : 'Initializing WebGPU runtime…'
+  const initializing = localStatus === 'loading'
+  const bytes = localTransfer?.bytes
+  const isStalled = useDownloadStall(initializing, bytes)
+  const percent = localTransfer?.size ? localProgress : undefined
 
   return (
-    <div className="mt-1.5 space-y-1">
-      <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-        <span className="inline-flex min-w-0 items-center gap-1 truncate">
-          <Download className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
-          <span className="truncate">{label}</span>
-        </span>
-        <span className="font-mono tabular-nums">{localProgress}%</span>
+    <div className="mt-2 space-y-1.5 rounded-md bg-secondary/50 p-2 text-xs">
+      <div className="flex items-center gap-1.5 font-medium">
+        <Download className="size-3.5 text-emerald-400" />
+        {downloadBarLabel(initializing, bytes)}
+        {percent !== undefined && (
+          <span className="ml-auto font-mono tabular-nums">{percent}%</span>
+        )}
       </div>
-      <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
-        <div
-          className="h-full bg-emerald-400 transition-all duration-200"
-          style={{ width: `${Math.max(4, Math.min(100, localProgress))}%` }}
-        />
+      <DownloadProgressTrack percent={percent} />
+      <div className="text-[11px] tabular-nums text-muted-foreground">
+        {formatTransferText(localTransfer)}
+        {isStalled && <span role="status"> · No update for 15s or more</span>}
       </div>
     </div>
   )
@@ -93,7 +136,7 @@ export function DirectorModeSwitcher({
   localStatus,
   localCached,
   localProgress,
-  localProgressFile,
+  localTransfer,
   disabled,
 }: DirectorModeSwitcherProps) {
   const showProgress =
@@ -121,7 +164,7 @@ export function DirectorModeSwitcher({
             disabled={localDisabled}
             title={
               localSupported
-                ? 'Free on-device Gemma 4 (WebGPU · one-time ~2 GB download)'
+                ? 'Free on-device Gemma 4 (WebGPU · one-time multi-GB download)'
                 : localUnsupportedReason
             }
             onClick={() => onModeChange('local')}
@@ -166,7 +209,7 @@ export function DirectorModeSwitcher({
       {showPreloadCta && (
         <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5">
           <span className="text-[10px] leading-snug text-muted-foreground">
-            Step 1: One-time ~2 GB download to run Gemma 4 locally.
+            Step 1: One-time multi-GB download to run Gemma 4 locally.
           </span>
           <button
             type="button"
@@ -184,7 +227,7 @@ export function DirectorModeSwitcher({
         <LocalDownloadProgressBar
           localStatus={localStatus}
           localProgress={localProgress}
-          localProgressFile={localProgressFile}
+          localTransfer={localTransfer}
         />
       )}
     </div>
