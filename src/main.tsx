@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { toast } from 'sonner'
 import { i18n, i18nReady } from './i18n'
 import { App } from './app'
+import { getBuildAssetSignature, decideAppUpdate } from './app/app-update'
 import { recoverDevVitePreload } from './app/vite-preload-recovery'
 import { createLogger } from '@/shared/logging/logger'
 import {
@@ -17,6 +18,7 @@ const log = createLogger('App')
 const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000
 const ACCEPTED_APP_UPDATE_SIGNATURE_KEY = 'pixels-accepted-app-update-signature'
 
+let appRegistration: ServiceWorkerRegistration | undefined
 let updateToastVisible = false
 let devVitePreloadRecoveryInFlight = false
 
@@ -83,9 +85,14 @@ async function showUpdateAvailableToast(
 
   toast.error(i18n.t('appShell.newVersionAvailable'), {
     duration: Infinity,
+    style: { flexWrap: 'wrap' },
+    classNames: { content: 'flex-1 basis-[80%]' },
+    cancelButtonStyle: { marginLeft: 'auto' },
+    actionButtonStyle: { marginLeft: 0 },
     action: {
       label: i18n.t('appShell.saveAndReload'),
-      onClick: async () => {
+      onClick: async (event) => {
+        event.preventDefault()
         if (!(await saveCurrentProjectBeforeReload())) {
           toast.error(i18n.t('editor.editor.projectSaveFailed'))
           return
@@ -109,21 +116,6 @@ async function showUpdateAvailableToast(
       updateToastVisible = false
     },
   })
-}
-
-function getBuildAssetSignature(documentToInspect: Document): string {
-  // Build identity is the entry module script (e.g. /assets/main-[hash].js); its content
-  // hash changes on every deploy. We deliberately IGNORE <link rel="stylesheet"> tags:
-  // route/feature CSS is code-split and injected into the live DOM at runtime, so an
-  // editor session accumulates stylesheet links that the pristine server HTML never has.
-  // Comparing those made checkForAppShellUpdate fire a false "new version" toast on every
-  // editor load. Dynamic import()s inject <link rel="modulepreload">, never <script>, so
-  // the module-script set stays stable for a given build.
-  const scriptPaths = Array.from(
-    documentToInspect.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'),
-  ).map((element) => new URL(element.src, window.location.href).pathname)
-
-  return JSON.stringify(scriptPaths.sort())
 }
 
 // Snapshot the entry-script signature at startup, before React mounts or the router
@@ -161,15 +153,16 @@ async function checkForAppShellUpdate() {
     const nextBuildAssetSignature = getBuildAssetSignature(nextDocument)
     const acceptedUpdateSignature = window.localStorage.getItem(ACCEPTED_APP_UPDATE_SIGNATURE_KEY)
 
-    if (
-      nextBuildAssetSignature &&
-      nextBuildAssetSignature !== currentBuildAssetSignature &&
-      nextBuildAssetSignature !== acceptedUpdateSignature
-    ) {
-      await showUpdateAvailableToast(
-        reloadCurrentLocationWithUpdateCacheBust,
-        nextBuildAssetSignature,
-      )
+    const decision = decideAppUpdate(
+      currentBuildAssetSignature,
+      nextBuildAssetSignature,
+      acceptedUpdateSignature,
+    )
+    if (decision === 'activate') {
+      // The page already runs this build. Refresh the cache without reloading the editor.
+      appRegistration?.waiting?.postMessage({ type: 'SKIP_WAITING' })
+    } else if (decision === 'prompt') {
+      await showUpdateAvailableToast(activateWaitingServiceWorker, nextBuildAssetSignature)
     }
   } catch (error) {
     log.warn('App update check failed:', error)
@@ -183,9 +176,10 @@ async function checkForAppShellUpdate() {
   }
 }
 
-function activateWaitingServiceWorker(registration: ServiceWorkerRegistration) {
-  if (!registration.waiting) {
-    window.location.reload()
+function activateWaitingServiceWorker() {
+  const waiting = appRegistration?.waiting
+  if (!waiting) {
+    reloadCurrentLocationWithUpdateCacheBust()
     return
   }
 
@@ -195,17 +189,17 @@ function activateWaitingServiceWorker(registration: ServiceWorkerRegistration) {
       return
     }
     reloadTriggered = true
-    window.location.reload()
+    reloadCurrentLocationWithUpdateCacheBust()
   }
 
   navigator.serviceWorker.addEventListener('controllerchange', reloadOnce, { once: true })
-  registration.waiting.postMessage({ type: 'SKIP_WAITING' })
+  waiting.postMessage({ type: 'SKIP_WAITING' })
   window.setTimeout(reloadOnce, 4000)
 }
 
 function watchForServiceWorkerUpdate(registration: ServiceWorkerRegistration) {
   if (registration.waiting && navigator.serviceWorker.controller) {
-    void showUpdateAvailableToast(() => activateWaitingServiceWorker(registration))
+    void checkForAppShellUpdate()
   }
 
   registration.addEventListener('updatefound', () => {
@@ -217,7 +211,7 @@ function watchForServiceWorkerUpdate(registration: ServiceWorkerRegistration) {
 
     installingWorker.addEventListener('statechange', () => {
       if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-        void showUpdateAvailableToast(() => activateWaitingServiceWorker(registration))
+        void checkForAppShellUpdate()
       }
     })
   })
@@ -269,6 +263,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker
       .register('/sw.js')
       .then((registration) => {
+        appRegistration = registration
         watchForServiceWorkerUpdate(registration)
         registration.update().catch((error: unknown) => {
           log.warn('Service worker update check failed:', error)

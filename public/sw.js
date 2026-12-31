@@ -35,7 +35,8 @@ self.addEventListener('activate', (event) => {
         .then((cacheNames) =>
           Promise.all(
             cacheNames
-              .filter((cacheName) => cacheName !== CACHE_VERSION)
+              // Model weights and project media live in separate caches on this origin.
+              .filter((cacheName) => cacheName.startsWith('pixels-app-shell-') && cacheName !== CACHE_VERSION)
               .map((cacheName) => caches.delete(cacheName)),
           ),
         ),
