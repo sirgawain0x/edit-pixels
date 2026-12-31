@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle2, Clapperboard, Film, Loader2, RefreshCw, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
@@ -53,6 +53,9 @@ import {
 } from '@/features/editor/deps/timeline-store-contract'
 import { buildDirectorTimelineAudioContext } from '../director/timeline-audio'
 
+const TakesPanel = lazy(() =>
+  import('../takes/takes-panel').then((m) => ({ default: m.TakesPanel })),
+)
 const PER_SHOT_OVERRIDE_MAX = 8
 
 interface DirectorBatchPanelProps {
@@ -439,6 +442,11 @@ export const DirectorBatchPanel = memo(function DirectorBatchPanel({
       <p className="font-mono text-[10px] tracking-[0.18em] text-primary/85 uppercase">
         {t('director.batch.eyebrow', { defaultValue: 'Batch render' })}
       </p>
+      {import.meta.env.VITE_DIRECTOR_TAKES === 'true' && !busy && !disabled && (
+        <Suspense>
+          <TakesPanel shots={shots} storyboardId={storyboardId} place={layOnTimeline} />
+        </Suspense>
+      )}
       <h4 className="mt-1 text-[14px] font-semibold tracking-tight text-foreground">
         {t('director.batch.title', {
           defaultValue: 'Render all {{count}} shots',

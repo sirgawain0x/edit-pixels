@@ -179,7 +179,7 @@ function parseApiError(
   return new PixelsGenerateApiError(code, code, status)
 }
 
-async function postSeedanceApi<T>(
+export async function postSeedanceApi<T>(
   path: string,
   auth: SignedRequestParams,
   body: Record<string, unknown>,

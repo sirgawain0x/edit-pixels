@@ -15,6 +15,9 @@
     "api/director-tts.ts": {
       "maxDuration": 60
     },
+    "api/director-takes.ts": {
+      "maxDuration": 60
+    },
     "api/flow-run.ts": {
       "maxDuration": 300
     },

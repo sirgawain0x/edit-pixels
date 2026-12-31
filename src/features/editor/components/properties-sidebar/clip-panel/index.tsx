@@ -657,6 +657,13 @@ const ClipPanelCore = memo(function ClipPanelCore({
                 />
               )}
               <CompositionControlsSection items={selectedItems} />
+              {import.meta.env.VITE_DIRECTOR_TAKES === 'true' &&
+                selectedItems.length === 1 &&
+                selectedItems[0]?.type === 'video' && (
+                  <Suspense>
+                    <ClipTakes clip={selectedItems[0]} />
+                  </Suspense>
+                )}
               {(hasVideoItems || hasCompositionItems) && <VideoSection items={selectedItems} />}
               {paintableLayoutItems.length > 0 && (
                 <FillSection
@@ -751,3 +758,7 @@ const ClipPanelCore = memo(function ClipPanelCore({
     </div>
   )
 })
+
+const ClipTakes = lazy(() =>
+  import('../../../takes/takes-panel').then((m) => ({ default: m.ClipTakes })),
+)

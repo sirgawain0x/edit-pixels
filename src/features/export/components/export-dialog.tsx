@@ -674,7 +674,20 @@ export function ExportDialog({ open, onClose, onOpenRenderQueue }: ExportDialogP
   const buildExtendedSettings = (): ExtendedExportSettings => exportSettings
 
   // Start export
+  const approvePlaceholders = () => {
+    const missing = items
+      .filter((item) => item.directorTake?.placeholder)
+      .map((item) => item.directorTake?.shotId)
+    return (
+      !missing.length ||
+      window.confirm(
+        'Unfinished scenes: ' + missing.join(', ') + '. Export with storyboard placeholders?',
+      )
+    )
+  }
+
   const handleStartExport = async () => {
+    if (!approvePlaceholders()) return
     // Stamp the clock here, before any await: a blocking preparation phase would otherwise run
     // before React flushes the progress view, and the time it consumed would be missing.
     setExportStartedAt(Date.now())
@@ -714,6 +727,7 @@ export function ExportDialog({ open, onClose, onOpenRenderQueue }: ExportDialogP
   const enqueueAndReveal = async (
     build: (settings: ExtendedExportSettings) => Promise<RenderJob[]>,
   ) => {
+    if (!approvePlaceholders()) return
     const settings = buildExtendedSettings()
     revealQueue()
     try {
