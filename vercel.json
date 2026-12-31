@@ -80,6 +80,18 @@
     },
     "api/export-permit.ts": {
       "maxDuration": 30
+    },
+    "api/oauth-consent-context.ts": {
+      "maxDuration": 30
+    },
+    "api/oauth-consent-decision.ts": {
+      "maxDuration": 30
+    },
+    "api/oauth-connections.ts": {
+      "maxDuration": 30
+    },
+    "api/ad-free-sync.ts": {
+      "maxDuration": 15
     }
   },
   "rewrites": [

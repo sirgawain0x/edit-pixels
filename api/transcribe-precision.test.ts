@@ -157,6 +157,26 @@ describe('POST /api/transcribe-precision — free run', () => {
 })
 
 describe('POST /api/transcribe-precision — priced run', () => {
+  it.each([
+    [8.042666666666667, 1327],
+    [8.047, 1328],
+  ])(
+    'rounds the job and quote to whole USDC base units for %s seconds',
+    async (seconds, expected) => {
+      const jobs = await store()
+      vi.mocked(jobs.countFreeRunsThisMonth).mockResolvedValue(5)
+      const quotes = await quoteModule()
+
+      const response = await start({ ...BASE, sourceDurationSec: seconds, plan: planOf(seconds) })
+
+      expect(response.status).toBe(200)
+      expect(jobs.createQuotedTranscriptionJob).toHaveBeenCalledWith(
+        expect.objectContaining({ estimatedUsdc6: expected }),
+      )
+      expect(quotes.quoteCrtvaiForUsdc6).toHaveBeenCalledWith(expected, expect.anything())
+    },
+  )
+
   it('mints a quote after writing the record, then pins the quote onto it', async () => {
     const response = await start({ ...BASE, sourceDurationSec: 1200, plan: planOf(1200, 2) })
     const body = (await response.json()) as {

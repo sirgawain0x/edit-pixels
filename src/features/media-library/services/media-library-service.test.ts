@@ -2,6 +2,8 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
+vi.mock('./download-media-url', () => ({ downloadMediaUrl: vi.fn() }))
+
 const indexedDbMocks = vi.hoisted(() => ({
   getAllMedia: vi.fn(),
   getAllMediaMetadata: vi.fn(),
@@ -156,11 +158,12 @@ vi.mock('../utils/proxy-key', () => ({
   getSharedProxyKey: vi.fn((media: { id: string }) => `proxy-${media.id}`),
 }))
 
+import { downloadMediaUrl } from './download-media-url'
 import { mediaLibraryService, FileAccessError } from './media-library-service'
 import type { MediaMetadata } from '@/types/storage'
 import { useMediaPreparationStore } from '../stores/media-preparation-store'
 
-const fetchMock = vi.fn()
+const downloadMediaUrlMock = vi.mocked(downloadMediaUrl)
 
 function makeMediaMetadata(overrides: Partial<MediaMetadata> = {}): MediaMetadata {
   return {
@@ -194,8 +197,7 @@ function makeFileHandle(file: File): FileSystemFileHandle {
 describe('MediaLibraryService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    fetchMock.mockReset()
-    vi.stubGlobal('fetch', fetchMock)
+    downloadMediaUrlMock.mockReset()
     useMediaPreparationStore.getState().clearAll()
     compositionRuntimeMocks.needsCustomAudioDecoder.mockReturnValue(false)
     compositionRuntimeMocks.startPreviewAudioStartupWarm.mockResolvedValue(undefined)
@@ -527,16 +529,16 @@ describe('MediaLibraryService', () => {
   describe('importMediaFromUrl', () => {
     it('downloads a direct media URL and persists it as OPFS-backed media', async () => {
       const remoteBlob = new Blob(['remote-video'], { type: 'video/mp4' })
-      fetchMock.mockResolvedValue({
+      downloadMediaUrlMock.mockResolvedValue({
         ok: true,
         status: 200,
         statusText: 'OK',
         url: 'https://cdn.example.com/assets/clip.mp4?token=123',
-        headers: new Headers({
-          'content-type': 'video/mp4',
-        }),
-        blob: vi.fn().mockResolvedValue(remoteBlob),
-      } satisfies Partial<Response>)
+        mimeType: 'video/mp4',
+        contentDisposition: null,
+        isPage: false,
+        blob: remoteBlob,
+      })
 
       mediaProcessorMocks.processMedia.mockResolvedValue({
         metadata: {
@@ -561,7 +563,9 @@ describe('MediaLibraryService', () => {
         'project-1',
       )
 
-      expect(fetchMock).toHaveBeenCalledWith('https://cdn.example.com/assets/clip.mp4?token=123')
+      expect(downloadMediaUrlMock).toHaveBeenCalledWith(
+        'https://cdn.example.com/assets/clip.mp4?token=123',
+      )
       expect(result.storageType).toBe('workspace')
       expect(result.fileName).toBe('clip.mp4')
       expect(opfsMocks.saveFile).not.toHaveBeenCalled()
@@ -590,16 +594,16 @@ describe('MediaLibraryService', () => {
         fileName: 'clip.mp4',
         fileSize: 12,
       })
-      fetchMock.mockResolvedValue({
+      downloadMediaUrlMock.mockResolvedValue({
         ok: true,
         status: 200,
         statusText: 'OK',
         url: 'https://cdn.example.com/assets/clip.mp4',
-        headers: new Headers({
-          'content-type': 'video/mp4',
-        }),
-        blob: vi.fn().mockResolvedValue(new Blob(['remote-video'], { type: 'video/mp4' })),
-      } satisfies Partial<Response>)
+        mimeType: 'video/mp4',
+        contentDisposition: null,
+        isPage: false,
+        blob: new Blob(['remote-video'], { type: 'video/mp4' }),
+      })
       indexedDbMocks.getMediaForProject.mockResolvedValue([existing])
 
       const result = await mediaLibraryService.importMediaFromUrl(
@@ -615,16 +619,16 @@ describe('MediaLibraryService', () => {
     })
 
     it('rejects YouTube-style page URLs with a direct media hint', async () => {
-      fetchMock.mockResolvedValue({
+      downloadMediaUrlMock.mockResolvedValue({
         ok: true,
         status: 200,
         statusText: 'OK',
         url: 'https://www.youtube.com/watch?v=abc123',
-        headers: new Headers({
-          'content-type': 'text/html; charset=utf-8',
-        }),
-        blob: vi.fn(),
-      } satisfies Partial<Response>)
+        mimeType: 'text/html',
+        contentDisposition: null,
+        isPage: true,
+        blob: null,
+      })
 
       await expect(
         mediaLibraryService.importMediaFromUrl(

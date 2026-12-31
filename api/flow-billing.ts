@@ -105,10 +105,12 @@ export async function verifyFlowPayment(options: {
   minAmountWei: bigint
   purpose?: string
   verifiedSignerAddress: string
+  payerOmitted?: boolean
 }): Promise<PaymentVerifyResult> {
   return verifyAndConsumeDirectorPayment({
     txHash: options.txHash,
     from: options.from,
+    payerOmitted: options.payerOmitted,
     minAmountWei: options.minAmountWei,
     purpose: options.purpose ?? 'flow',
     verifiedSignerAddress: options.verifiedSignerAddress,

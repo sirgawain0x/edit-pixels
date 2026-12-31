@@ -663,7 +663,7 @@ class MediaTranscriptionService {
             parts: planned.parts,
           }),
         upload: (jobId) => uploadPrecisionParts({ jobId, parts: planned.parts }),
-        submit: ({ jobId, txHash, files }) => submitPrecisionJob({ jobId, txHash, files }),
+        submit: submitPrecisionJob,
         transcribePart: ({ jobId, partIndex, uri }) =>
           requestTranscriptionPart({ jobId, partIndex, uri }),
         shouldStop: () => job.cancelled,

@@ -12,8 +12,13 @@
  */
 import type { PrecisionQuote } from './run-precision-job'
 
-/** Resolves with the tx hash once the payment is mined; throws if the user declines. */
-export type PrecisionPayment = (quote: PrecisionQuote) => Promise<string>
+/** Capture the paying smart account at send time, before uploads or wallet changes. */
+export interface PrecisionPaymentReceipt {
+  txHash: string
+  payerAddress: `0x${string}`
+}
+
+export type PrecisionPayment = (quote: PrecisionQuote) => Promise<PrecisionPaymentReceipt>
 
 let payment: PrecisionPayment | null = null
 

@@ -5,8 +5,11 @@
  * Quotes are USDC6; settlement is a CRTVAI transfer to the platform treasury.
  */
 
-import { createPublicClient, http, type Hex } from 'viem'
+import { createPublicClient, type Hex } from 'viem'
 import { base } from 'viem/chains'
+import { entryPoint07Address } from 'viem/account-abstraction'
+import { predictPixelsSmartAccountForSigner } from './_pixels-smart-account.js'
+import { baseBillingTransport } from './_base-billing-transport.js'
 import { isPremiumWallet } from './_premium-membership.js'
 import { isPaymentLedgerReady, releasePaymentTxLog } from './_payment-ledger.js'
 import { assertPaymentPayerMatchesSigner } from './_pixels-payment-payer.js'
@@ -131,7 +134,7 @@ export async function resolveDirectorSettlementMinWei(
 }
 
 // fallow-ignore-next-line complexity
-function getDirectorTreasury(): `0x${string}` | null {
+export function getDirectorTreasury(): `0x${string}` | null {
   const raw =
     process.env.PIXELS_TREASURY_ADDRESS?.trim() ||
     process.env.VITE_SUPERFLUID_RECEIVER?.trim() ||
@@ -145,16 +148,12 @@ export function isDirectorBillingEnforced(): boolean {
   return Boolean(process.env.VERCEL && getDirectorTreasury())
 }
 
-function alchemyRpcUrl(): string {
-  const key = process.env.ALCHEMY_API_KEY?.trim() || process.env.VITE_ALCHEMY_API_KEY?.trim() || ''
-  return key ? `https://base-mainnet.g.alchemy.com/v2/${key}` : 'https://mainnet.base.org'
-}
-
 export type PaymentVerifyResult =
   | {
       ok: true
       amountWei: bigint
       logIndex: number
+      inferredPayer?: string
       /** Block time of the transfer, when the caller asked for it (`includeMinedAt`). */
       blockTimestampMs?: number
     }
@@ -174,6 +173,7 @@ export async function verifyDirectorPayment(options: {
    * only flows that settle against a time-bounded quote need it.
    */
   includeMinedAt?: boolean
+  inferTranscriptionPayer?: boolean
 }): Promise<PaymentVerifyResult> {
   const treasury = getDirectorTreasury()
   if (!treasury) return { ok: false, reason: 'Treasury not configured' }
@@ -190,7 +190,7 @@ export async function verifyDirectorPayment(options: {
 
   const client = createPublicClient({
     chain: base,
-    transport: http(alchemyRpcUrl()),
+    transport: baseBillingTransport(),
   })
 
   try {
@@ -199,28 +199,40 @@ export async function verifyDirectorPayment(options: {
     })
     const tx = await client.getTransaction({ hash: options.txHash as Hex })
 
+    // Older editor tabs omit the paying account. Only infer the signer's own smart
+    // account for EntryPoint bundles, which also require a successful UserOperation.
+    const inferredPayer =
+      options.inferTranscriptionPayer &&
+      payer.toLowerCase() === signer.toLowerCase() &&
+      tx.from.toLowerCase() !== signer.toLowerCase() &&
+      tx.to?.toLowerCase() === entryPoint07Address.toLowerCase()
+        ? predictPixelsSmartAccountForSigner(signer)
+        : undefined
     const verified = verifyCrtvaiPaymentFromReceipt({
       receipt,
       txFrom: tx.from,
       txTo: tx.to,
       verifiedSignerAddress: signer as `0x${string}`,
-      payerAddress: payer as `0x${string}`,
+      payerAddress: inferredPayer ?? (payer as `0x${string}`),
       treasuryAddress: treasury,
       minAmountWei: options.minAmountWei,
     })
     if (!verified.ok) return verified
-    if (!options.includeMinedAt)
-      return { ok: true, amountWei: verified.amountWei, logIndex: verified.logIndex }
+    if (inferredPayer && verified.transferFrom.toLowerCase() !== inferredPayer.toLowerCase()) {
+      return { ok: false, reason: 'Payment sender does not match payer wallet' }
+    }
+    const payment = {
+      ok: true as const,
+      amountWei: verified.amountWei,
+      logIndex: verified.logIndex,
+      ...(inferredPayer ? { inferredPayer } : {}),
+    }
+    if (!options.includeMinedAt) return payment
 
     // The block time, not the request time: it is what decides whether a payment arrived inside
     // the window its quote was sold in.
     const block = await client.getBlock({ blockNumber: receipt.blockNumber })
-    return {
-      ok: true,
-      amountWei: verified.amountWei,
-      logIndex: verified.logIndex,
-      blockTimestampMs: Number(block.timestamp) * 1000,
-    }
+    return { ...payment, blockTimestampMs: Number(block.timestamp) * 1000 }
   } catch (error) {
     return {
       ok: false,
@@ -237,6 +249,7 @@ export async function verifyAndConsumeDirectorPayment(options: {
   from: string
   minAmountWei: bigint
   purpose: string
+  payerOmitted?: boolean
   verifiedSignerAddress: string
 }): Promise<PaymentVerifyResult> {
   if (isDirectorBillingEnforced() && !isPaymentLedgerReady()) {
@@ -253,6 +266,7 @@ export async function verifyAndConsumeDirectorPayment(options: {
     from: options.from,
     minAmountWei: options.minAmountWei,
     verifiedSignerAddress: options.verifiedSignerAddress,
+    inferTranscriptionPayer: options.purpose === 'transcribe' && options.payerOmitted === true,
   })
   if (!verified.ok) return verified
 
@@ -261,7 +275,7 @@ export async function verifyAndConsumeDirectorPayment(options: {
   if (isDirectorBillingEnforced()) {
     try {
       const consumed = await consumePaymentTxLog(options.txHash, logIndex, {
-        wallet: options.from,
+        wallet: verified.inferredPayer ?? options.from,
         purpose: options.purpose,
       })
       if (!consumed.ok) return { ok: false, reason: consumed.reason }

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import {
   ChevronDown,
   ExternalLink,
@@ -159,7 +160,7 @@ interface ContinuousMotionRowProps {
   onRemove: () => void
   onLiveEdit: (settings: ModifierEditSettings) => void
   onCommitEdit: (settings: ModifierEditSettings) => void
-  t: (key: string, options?: Record<string, unknown>) => string
+  t: TFunction
 }
 
 /**
@@ -338,7 +339,7 @@ interface MotionPresetSectionProps {
   reasonFor: (preset: MotionPreset) => string | null
   onApply: (preset: MotionPreset) => void
   showHeading?: boolean
-  t: (key: string, options?: Record<string, unknown>) => string
+  t: TFunction
 }
 
 /** One category of built-in motion presets, rendered as an animated icon grid. */
@@ -397,7 +398,7 @@ const MotionPresetControls = memo(function MotionPresetControls({
   t,
 }: {
   onSettingsChange: (settings: MotionGeneratorSettings) => void
-  t: (key: string, options?: Record<string, unknown>) => string
+  t: TFunction
 }) {
   const [settings, setSettings] = useState<MotionGeneratorSettings>(() => ({
     ...DEFAULT_MOTION_GENERATOR_SETTINGS,

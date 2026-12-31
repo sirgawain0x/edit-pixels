@@ -22,7 +22,7 @@ import {
 } from '@/hooks/invalidate-wallet-balances'
 import { USDC_DECIMALS } from '@/config/metoken'
 import { USDC_ADDRESS_BY_CHAIN_ID } from '@/config/chains'
-import { ALCHEMY_API_KEY } from '@/config/alchemy'
+import { getChainReadRpcUrl } from '@/config/alchemy'
 import { buildErc20TransferOp, parsePositiveAmountWei } from '@/features/earn/deps/wallet'
 import { moveUsdcToSmartWalletPreferGasless } from '@/hooks/usdc-wallet-transfers'
 import {
@@ -43,12 +43,7 @@ function formatApyPercent(value: number | null | undefined): string {
 }
 
 function getRpcUrl(chain: Chain): string | undefined {
-  const alchemyHttp = chain.rpcUrls?.alchemy?.http?.[0]
-  const defaultHttp = chain.rpcUrls?.default?.http?.[0]
-  if (alchemyHttp && ALCHEMY_API_KEY) {
-    return `${alchemyHttp}/${ALCHEMY_API_KEY}`
-  }
-  return defaultHttp
+  return getChainReadRpcUrl(chain.id, chain.rpcUrls?.default?.http?.[0])
 }
 
 async function readUsdcRawBalance(chain: Chain, address: Address): Promise<bigint> {

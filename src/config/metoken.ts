@@ -1,7 +1,6 @@
 import { parseAbi } from 'viem'
 import { base } from 'viem/chains'
 import { getBasePublicClient } from '@/config/base-client'
-import { ALCHEMY_API_KEY } from '@/config/alchemy'
 
 /**
  * CRTVAI MeToken — Creative TV's AI payment token.
@@ -173,9 +172,4 @@ export async function readCrtvaiCurrentPrice(): Promise<bigint> {
   if (minted === 0n) return 0n
   // price (USDC6 per whole token) = 1e6 * 1e18 / meTokensMinted
   return (ONE_USDC * 10n ** 18n) / minted
-}
-
-export function requireAlchemyKey(): string {
-  if (!ALCHEMY_API_KEY) throw new Error('VITE_ALCHEMY_API_KEY is required')
-  return ALCHEMY_API_KEY
 }

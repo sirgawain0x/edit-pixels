@@ -1,9 +1,12 @@
 {
   "current": {
     "version": "current",
-    "date": "2026-11-04",
+    "date": "2026-12-02",
     "groups": {
       "added": [
+        {
+          "title": "Approve or deny when an AI app connects to your Pixels account — a clear consent screen shows who is asking, where it redirects, and which permissions it needs"
+        },
         {
           "title": "Fix transcript typos word by word — corrections update linked captions and stay saved when you transcribe again"
         },
@@ -15,6 +18,9 @@
         }
       ],
       "fixed": [
+        {
+          "title": "OAuth consent sign-in no longer tells you to restart from your AI app when only your Pixels session expired — sign in again and finish the same connection request"
+        },
         {
           "title": "Exports no longer get stuck starting up when content credentials are slow to load"
         },
@@ -29,6 +35,15 @@
         },
         {
           "title": "Director session packs show estimated minutes instead of outdated credit counts"
+        },
+        {
+          "title": "Export progress shows elapsed time correctly, including a \"<1s\" label when an export finishes in under a second"
+        },
+        {
+          "title": "Precision transcription sends your sign-in token so the cloud service no longer fails with a sign-in error"
+        },
+        {
+          "title": "Exports and playback no longer show blank images or play music silently"
         }
       ],
       "improved": [
@@ -40,6 +55,9 @@
         },
         {
           "title": "Director automation now always uses your signed-in wallet"
+        },
+        {
+          "title": "Previews and exports stay reliable because background workers keep media blob references in sync without treating registry updates as jobs"
         }
       ]
     }

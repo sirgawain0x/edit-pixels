@@ -1,14 +1,15 @@
 import { Link } from '@tanstack/react-router'
 import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Github, Menu, Plus, Upload } from 'lucide-react'
+import { BookOpen, Menu, Plus, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ConnectAgentButton } from '@/components/connect-agent-button'
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { PixelsLogo } from '@/components/brand/pixels-logo'
 import { DiscordIcon } from '@/components/brand/discord-icon'
-import { DISCORD_INVITE_URL, GITHUB_REPO_URL } from '@/config/community'
+import { DISCORD_INVITE_URL } from '@/config/community'
 import { WorkspaceIndicator } from '@/features/projects/deps/workspace-gate'
 import { LanguageSwitcher } from '@/shared/ui/language-switcher'
 import { WalletConnectButton } from '@/components/wallet-connect-button'
@@ -166,8 +167,6 @@ function DesktopToolbar({
   requireWalletForNewProject,
   onConnectWallet,
 }: ProjectsAppHeaderProps) {
-  const { t } = useTranslation()
-
   return (
     <div className="hidden md:flex items-center gap-3">
       <LanguageSwitcher size="md" align="end" side="bottom" />
@@ -186,17 +185,7 @@ function DesktopToolbar({
           Discord
         </a>
       </Button>
-      <Button variant="outline" size="lg" className="gap-2 px-4" asChild>
-        <a
-          href={GITHUB_REPO_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={t('projects.viewOnGitHub')}
-        >
-          <Github className="w-4 h-4" />
-          GitHub
-        </a>
-      </Button>
+      <ConnectAgentButton className="px-4" labelClassName="max-xl:sr-only" />
 
       <Separator orientation="vertical" className="h-6" />
 
@@ -257,17 +246,7 @@ function MobileToolbar({
                 Discord
               </a>
             </Button>
-            <Button variant="outline" className="h-11 justify-start gap-3 px-4" asChild>
-              <a
-                href={GITHUB_REPO_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t('projects.viewOnGitHub')}
-              >
-                <Github className="w-4 h-4 shrink-0" />
-                GitHub
-              </a>
-            </Button>
+            <ConnectAgentButton className="h-11 justify-start gap-3 px-4" />
 
             <Separator />
 

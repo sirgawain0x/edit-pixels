@@ -31,6 +31,59 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('requestPrecisionQuote', () => {
+  it('authenticates the request, or the route answers 401', async () => {
+    // Regression: only `content-type` was sent, and `resolvePixelsIdentity` on the route accepts a
+    // bearer token or `body.token` — so every run failed with `401 missing authorization`.
+    const { registerPrecisionAccessToken } = await import('../lib/precision-auth')
+    const unregister = registerPrecisionAccessToken(async () => 'privy-token')
+    try {
+      const fetchImpl = vi.fn(async () =>
+        jsonResponse({
+          jobId: 'job-1',
+          free: true,
+          quote: { quoteId: 'q-1', estimatedUsdc6: 0, minCrtvaiWei: '0', expiresAtMs: 1 },
+        }),
+      ) as unknown as typeof fetch
+
+      await requestPrecisionQuote({
+        mediaId: 'media-1',
+        model: 'gemini-3.5-transcribe',
+        sourceDurationSec: 30,
+        parts: PARTS,
+        fetchImpl,
+      })
+
+      const [, init] = vi.mocked(fetchImpl).mock.calls[0] ?? []
+      const headers = (init as RequestInit).headers as Record<string, string>
+      expect(headers['authorization']).toBe('Bearer privy-token')
+      expect(headers['content-type']).toBe('application/json')
+    } finally {
+      unregister()
+    }
+  })
+
+  it('omits the header when no bridge is mounted, leaving the 401 to the route', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        jobId: 'job-1',
+        free: true,
+        quote: { quoteId: 'q-1', estimatedUsdc6: 0, minCrtvaiWei: '0', expiresAtMs: 1 },
+      }),
+    ) as unknown as typeof fetch
+
+    await requestPrecisionQuote({
+      mediaId: 'media-1',
+      model: 'gemini-3.5-transcribe',
+      sourceDurationSec: 30,
+      parts: PARTS,
+      fetchImpl,
+    })
+
+    const [, init] = vi.mocked(fetchImpl).mock.calls[0] ?? []
+    const headers = (init as RequestInit).headers as Record<string, string>
+    expect(headers['authorization']).toBeUndefined()
+  })
+
   it('sends the plan the server prices, with each part’s spoken span', async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({
@@ -133,14 +186,14 @@ describe('requestPrecisionQuote', () => {
 })
 
 describe('submitPrecisionJob', () => {
-  it('sends the payment hash and every part URI', async () => {
+  it('sends the paying smart account, payment hash and every part URI', async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ jobId: 'job-1', free: false }),
     ) as unknown as typeof fetch
 
     await submitPrecisionJob({
       jobId: 'job-1',
-      txHash: '0xfeed',
+      payment: { txHash: '0xfeed', payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
       files: [
         { index: 0, uri: 'gs://b/input/a/job-1/part-0.wav' },
         { index: 1, uri: 'gs://b/input/a/job-1/part-1.wav' },
@@ -153,6 +206,7 @@ describe('submitPrecisionJob', () => {
     expect(JSON.parse(String((init as RequestInit).body))).toEqual({
       jobId: 'job-1',
       paymentTxHash: '0xfeed',
+      payerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       files: [
         { uri: 'gs://b/input/a/job-1/part-0.wav' },
         { uri: 'gs://b/input/a/job-1/part-1.wav' },
@@ -167,13 +221,14 @@ describe('submitPrecisionJob', () => {
 
     await submitPrecisionJob({
       jobId: 'job-1',
-      txHash: null,
+      payment: null,
       files: [{ index: 0, uri: 'gs://b/input/a/job-1/part-0.wav' }],
       fetchImpl,
     })
 
     const init = vi.mocked(fetchImpl).mock.calls[0]?.[1] as RequestInit
     expect(JSON.parse(String(init.body))).not.toHaveProperty('paymentTxHash')
+    expect(JSON.parse(String(init.body))).not.toHaveProperty('payerAddress')
   })
 })
 

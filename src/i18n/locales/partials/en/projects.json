@@ -14,6 +14,16 @@
     "header": {
       "menu": "Menu"
     },
+    "connectAgent": {
+      "title": "Connect Your Agent",
+      "description": "Connect your agent to Creative Pixels to generate video clips, direct music videos, and check render status.",
+      "setup": "In Claude or another MCP client, add a custom connector using this URL and choose No sign-in if prompted. Paid tools require a client that supports x402 payments.",
+      "serverUrl": "MCP server URL",
+      "copy": "Copy URL",
+      "copied": "URL copied.",
+      "copyFailed": "Couldn’t copy automatically. Select the URL to copy it manually.",
+      "claudeSetup": "Set up in Claude"
+    },
     "errorLoading": "Error loading projects",
     "loadingProjects": "Loading projects...",
     "copySuffix": "{{name}} (Copy)",

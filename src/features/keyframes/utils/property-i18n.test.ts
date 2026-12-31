@@ -1,12 +1,13 @@
 // @vitest-environment node
 
 import { describe, expect, it } from 'vite-plus/test'
-import type { TFunction } from 'i18next'
+import { createInstance } from 'i18next'
 import { buildEffectAnimatableProperty } from '@/types/keyframe'
 import { getKeyframePropertyLabel, getKeyframePropertyShortLabel } from './property-i18n'
 
-const t = ((_: string, options?: { defaultValue?: string }) =>
-  options?.defaultValue ?? '') as TFunction
+const i18n = createInstance()
+await i18n.init({ lng: 'en', fallbackLng: false, resources: { en: { translation: {} } } })
+const t = i18n.getFixedT('en')
 
 describe('keyframe property labels', () => {
   it('labels path vertex channels without exposing storage identifiers', () => {

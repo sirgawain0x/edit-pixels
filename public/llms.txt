@@ -1,0 +1,26 @@
+# Creative Pixels
+
+> Edit videos locally in your browser — no install, no cloud uploads.
+
+Creative Pixels is a browser-based, multi-track video editor from Creative Platform. Projects and media stay local as plain files inside a workspace folder you choose on disk, while editing, preview, analysis, transcription, AI generation, and export run in the browser through WebGPU, WebCodecs, Web Workers, OPFS, and the File System Access API.
+
+## Key Features
+
+- **Local-first workspace:** Raw footage, linked media metadata, thumbnails, waveforms, generated AI assets, transcripts, scene cuts, and caches stay inside your local folder.
+- **Hardware-accelerated editing:** Multi-track compositing with WebGPU and native encode/decode with WebCodecs.
+- **AI creative workflows:** Audio transcription, scene cut detection, and AI-assisted clip generation directly in the browser.
+- **Desktop browser experience:** Optimized for Chromium-based desktop browsers with WebGPU and File System Access API support.
+
+## Key Public URLs
+
+- [Creative Pixels](https://create.creativeplatform.xyz/): Launch the browser-based video editor.
+- [XML Sitemap](https://create.creativeplatform.xyz/sitemap.xml): Public sitemap.
+- [Blog Guide](https://creativeplatform.xyz/blog/browser-video-editing-local-first-pixels): How Pixels uses WebGPU and WebCodecs without cloud uploads.
+
+## Creative Platform Ecosystem
+
+- [Creative Platform](https://creativeplatform.xyz/): Main site, documentation, and creator guides.
+- [Creative TV](https://tv.creativeplatform.xyz/): Decentralized video hosting, livestreaming, and programmable IP.
+- [Creative Finance](https://finance.creativeplatform.xyz/): Non-custodial USDC finance, yield vaults, and tax-ready exports on Base.
+- [Creative Mixtape](https://mixtape.creativeplatform.xyz/): Music curation, reusable song libraries, and radio stations.
+- [Dear Creative](https://news.creativeplatform.xyz/): Publication for independent creators and onchain builders.

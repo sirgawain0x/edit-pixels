@@ -11,7 +11,13 @@
     // Cost-model probe run by hand against a real BatchRecognize job; never imported.
     "scripts/probe-transcription-billing.mjs",
     // Live probe for the gemini-3.5-transcribe wire layer; run by hand with tsx.
-    "scripts/probe-transcribe-gemini.mts"
+    "scripts/probe-transcribe-gemini.mts",
+    // Vercel serverless OAuth consent & grant management endpoints.
+    "api/oauth-consent-context.ts",
+    "api/oauth-consent-decision.ts",
+    "api/oauth-connections.ts",
+    // Vercel serverless shared ad-free membership cookie sync endpoint.
+    "api/ad-free-sync.ts"
   ],
   "ignorePatterns": [
     // Static reachability cannot see URL-loaded assets such as /sw.js
@@ -59,6 +65,15 @@
       // one option and cannot absorb a component split; every finding here predates the change
       // that surfaces it.
       "src/features/media-library/components/media-card.tsx",
+      // Same shape as media-card above: the object-URL registry sync is wired in by one option per
+      // file. Every listed function predates it — the audit reports a total complexity delta of 0,
+      // they surface only because the file is now touched.
+      "src/runtime/composition-runtime/utils/audio-decode-cache.ts",
+      "src/runtime/composition-runtime/utils/audio-decode-worker.ts",
+      "src/features/timeline/services/waveform-cache.ts",
+      "src/features/timeline/services/filmstrip-cache.ts",
+      "src/features/preview/utils/decoder-prewarm.ts",
+      "src/features/preview/workers/decoder-prewarm-worker.ts",
       "scripts/probe-transcription-billing.mjs",
       "api/_live-style-lib/**",
       "headless/test.mjs",

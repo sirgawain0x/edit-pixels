@@ -49,7 +49,8 @@ function estimateUsdc6(
   if (sourceMinutes <= FREE_MINUTES && freeRunsUsed < FREE_RUNS_MONTHLY) {
     return { usdc6: 0, free: true }
   }
-  const raw = sourceMinutes * TRANSCRIPTION_USDC6_PER_AUDIO_MINUTE
+  // Match headless billing and keep the job and BigInt quote in whole USDC base units.
+  const raw = Math.round(sourceMinutes * TRANSCRIPTION_USDC6_PER_AUDIO_MINUTE)
   const capped = Math.min(raw, TRANSCRIPTION_RUN_CAP_USDC6)
   return { usdc6: capped, free: false }
 }

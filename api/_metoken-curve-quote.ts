@@ -9,7 +9,6 @@ import {
   ContractFunctionRevertedError,
   createPublicClient,
   ExecutionRevertedError,
-  http,
   HttpRequestError,
   parseAbi,
   RpcRequestError,
@@ -17,6 +16,7 @@ import {
   TimeoutError,
 } from 'viem'
 import { base } from 'viem/chains'
+import { baseBillingTransport } from './_base-billing-transport.js'
 import {
   CRTVAI_METOKEN_ADDRESS,
   METOKENS_DIAMOND_ADDRESS,
@@ -62,11 +62,6 @@ export class MetokenQuoteError extends Error {
     super(message)
     this.code = code
   }
-}
-
-function alchemyRpcUrl(): string {
-  const key = process.env.ALCHEMY_API_KEY?.trim() || process.env.VITE_ALCHEMY_API_KEY?.trim() || ''
-  return key ? `https://base-mainnet.g.alchemy.com/v2/${key}` : 'https://mainnet.base.org'
 }
 
 const RPC_TRANSPORT_CAUSE_MAX_DEPTH = 32
@@ -164,7 +159,7 @@ function curveRpcFetch(url: RequestInfo | URL, init?: RequestInit): Promise<Resp
 function getClient() {
   return createPublicClient({
     chain: base,
-    transport: http(alchemyRpcUrl(), {
+    transport: baseBillingTransport({
       timeout: METOKEN_CURVE_RPC_TIMEOUT_MS,
       fetchFn: curveRpcFetch,
     }),

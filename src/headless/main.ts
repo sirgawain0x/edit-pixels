@@ -15,6 +15,7 @@
  * engine's sub-composition media lookup resolve without the workspace/storage
  * layer being present.
  */
+import '../zod-csp'
 import type { Project } from '@/types/project'
 import type { TimelineTrack, TimelineItem, TextItem } from '@/types/timeline'
 import type { Transition } from '@/types/transition'

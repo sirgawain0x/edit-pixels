@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Play,
   Download,
-  Star,
   ExternalLink,
   BookOpen,
   Search,
@@ -18,7 +17,8 @@ import {
 import { PixelsLogo } from '@/components/brand/pixels-logo'
 import { DiscordIcon } from '@/components/brand/discord-icon'
 import { Button } from '@/components/ui/button'
-import { DISCORD_INVITE_URL, GITHUB_REPO_URL } from '@/config/community'
+import { ConnectAgentButton } from '@/components/connect-agent-button'
+import { DISCORD_INVITE_URL } from '@/config/community'
 import {
   Accordion,
   AccordionContent,
@@ -223,12 +223,7 @@ function LandingPage() {
               </a>
             </Button>
 
-            <Button asChild variant="outline" size="lg" className="gap-2">
-              <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer">
-                <Star className="h-4 w-4" />
-                {t('projects.landing.starOnGitHub')}
-              </a>
-            </Button>
+            <ConnectAgentButton />
           </div>
         </div>
       </section>
@@ -367,12 +362,7 @@ function LandingPage() {
               </a>
             </Button>
 
-            <Button asChild variant="outline" size="lg" className="gap-2">
-              <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer">
-                <Star className="h-4 w-4" />
-                {t('projects.landing.starOnGitHub')}
-              </a>
-            </Button>
+            <ConnectAgentButton />
           </div>
         </div>
       </section>

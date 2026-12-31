@@ -6,6 +6,15 @@
 import { create } from 'zustand'
 import { directorFailureMessage, isDirectorPaymentReleased } from './director-api-error'
 import { consumeSseBuffer, parseSseDataLine, type DirectorStreamEvent } from './parse-sse'
+import {
+  detectLocalGemmaSupport,
+  isLocalGemmaCached,
+  preloadLocalGemmaModel,
+  runLocalGemmaChat,
+  type LocalGemmaWorkerLike,
+} from './local-gemma/local-gemma-engine'
+import { buildLocalDraftMessages, type LocalDraftContext } from './local-gemma/local-gemma-prompts'
+import type { DirectorMode, LocalGemmaStatus } from './local-gemma/local-gemma-types'
 
 type DirectorPhase = 'idle' | 'streaming'
 
@@ -14,6 +23,7 @@ interface DirectorChatMessage {
   role: 'user' | 'assistant' | 'tool' | 'error'
   content: string
   toolName?: string
+  source?: DirectorMode
 }
 
 interface DirectorToolCall {
@@ -77,6 +87,11 @@ interface DirectorOpenConversationInput {
   messages: Array<{ role: 'user' | 'assistant'; content: string }>
 }
 
+interface DirectorLocalSubmitOptions extends LocalDraftContext {
+  modelId?: string
+  workerFactory?: () => LocalGemmaWorkerLike
+}
+
 interface DirectorState {
   messages: DirectorChatMessage[]
   phase: DirectorPhase
@@ -85,12 +100,25 @@ interface DirectorState {
   sessionId: string | null
   lastError: string | null
   releasedPayment: ReleasedDirectorPayment | null
+  /** Active inference mode: Cloud Pro (Vertex ADK) vs Local Draft (Free WebGPU Gemma). */
+  mode: DirectorMode
+  localStatus: LocalGemmaStatus
+  localCached: boolean
+  localProgress: number
+  localProgressFile: string | null
   /** Stable key for the active conversation before the server assigns a sessionId. */
   activeKey: string
   /** Other conversations open in this window (most recent first). */
   parkedConversations: DirectorConversation[]
 
+  setMode: (mode: DirectorMode) => void
+  checkLocalCache: () => Promise<void>
+  preloadLocal: (options?: {
+    modelId?: string
+    workerFactory?: () => LocalGemmaWorkerLike
+  }) => Promise<void>
   submit: (text: string, options?: DirectorSubmitOptions) => Promise<void>
+  submitLocal: (text: string, options?: DirectorLocalSubmitOptions) => Promise<void>
   /** Park the current conversation and load a past brief (idle only). Returns false when busy. */
   openConversation: (input: DirectorOpenConversationInput) => boolean
   /** Swap the active conversation with a parked one (idle only). */
@@ -280,11 +308,15 @@ async function consumeDirectorSse(
   }
 }
 
-function finalizeAssistantReply(set: DirectorSet, get: () => DirectorState): void {
+function finalizeAssistantReply(
+  set: DirectorSet,
+  get: () => DirectorState,
+  source?: DirectorMode,
+): void {
   const streamed = get().streamingText.trim()
   set((state) => ({
     messages: streamed
-      ? [...state.messages, { id: newId(), role: 'assistant', content: streamed }]
+      ? [...state.messages, { id: newId(), role: 'assistant', content: streamed, source }]
       : state.messages,
     streamingText: '',
     phase: 'idle',
@@ -348,8 +380,55 @@ export const useDirectorStore = create<DirectorState>((set, get) => ({
   sessionId: null,
   lastError: null,
   releasedPayment: null,
+  mode: detectLocalGemmaSupport().supported ? 'local' : 'cloud',
+  localStatus: 'idle',
+  localCached: false,
+  localProgress: 0,
+  localProgressFile: null,
   activeKey: newId(),
   parkedConversations: [],
+
+  setMode: (mode) => {
+    if (get().phase !== 'idle') return
+    set({ mode, lastError: null })
+  },
+
+  checkLocalCache: async () => {
+    const cached = await isLocalGemmaCached()
+    if (cached) {
+      set({ localCached: true })
+    }
+  },
+
+  preloadLocal: async (options) => {
+    const status = get().localStatus
+    if (
+      status === 'downloading' ||
+      status === 'loading' ||
+      status === 'ready' ||
+      status === 'generating'
+    ) {
+      return
+    }
+    set({ localStatus: 'downloading', localProgress: 0, localProgressFile: null, lastError: null })
+    try {
+      await preloadLocalGemmaModel({
+        modelId: options?.modelId,
+        workerFactory: options?.workerFactory,
+        onProgress: (info) => {
+          set({
+            localStatus: info.status,
+            localProgress: info.progress,
+            localProgressFile: info.file ?? null,
+          })
+        },
+      })
+      set({ localStatus: 'ready', localCached: true, localProgress: 100, localProgressFile: null })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to download Gemma 4 weights.'
+      set({ localStatus: 'error', lastError: message })
+    }
+  },
 
   reportLocalError: (message) => {
     const trimmed = message.trim()
@@ -436,12 +515,80 @@ export const useDirectorStore = create<DirectorState>((set, get) => ({
       }
 
       await consumeDirectorSse(response.body, set)
-      finalizeAssistantReply(set, get)
+      finalizeAssistantReply(set, get, 'cloud')
     } catch (error) {
       if (controller.signal.aborted) {
-        finalizeAssistantReply(set, get)
+        finalizeAssistantReply(set, get, 'cloud')
       } else {
         const message = error instanceof Error ? error.message : 'Something went wrong.'
+        setDirectorFailure(set, message)
+      }
+    } finally {
+      activeController = null
+    }
+  },
+
+  submitLocal: async (text, options) => {
+    const trimmed = text.trim()
+    if (!trimmed || get().phase !== 'idle') return
+
+    const history = get()
+      .messages.filter(
+        (m): m is DirectorChatMessage & { role: 'user' | 'assistant' } =>
+          m.role === 'user' || m.role === 'assistant',
+      )
+      .map((m) => ({ role: m.role, content: m.content }))
+
+    const userMessage: DirectorChatMessage = {
+      id: newId(),
+      role: 'user',
+      content: trimmed,
+      source: 'local',
+    }
+
+    set((state) => ({
+      messages: [...state.messages, userMessage],
+      phase: 'streaming',
+      streamingText: '',
+      lastError: null,
+      releasedPayment: null,
+      toolCalls: [],
+      localStatus: state.localStatus === 'ready' ? 'generating' : 'loading',
+    }))
+
+    const controller = new AbortController()
+    activeController = controller
+
+    try {
+      const promptMessages = buildLocalDraftMessages(history, trimmed, options)
+      await runLocalGemmaChat({
+        messages: promptMessages,
+        modelId: options?.modelId,
+        signal: controller.signal,
+        workerFactory: options?.workerFactory,
+        onProgress: (info) => {
+          set({
+            localStatus: info.status,
+            localProgress: info.progress,
+            localProgressFile: info.file ?? null,
+          })
+        },
+        onToken: (token) => {
+          set((state) => ({
+            streamingText: state.streamingText + token,
+            localStatus: 'generating',
+          }))
+        },
+      })
+      set({ localStatus: 'ready', localCached: true, localProgress: 100, localProgressFile: null })
+      finalizeAssistantReply(set, get, 'local')
+    } catch (error) {
+      if (controller.signal.aborted) {
+        set({ localStatus: 'ready' })
+        finalizeAssistantReply(set, get, 'local')
+      } else {
+        const message = error instanceof Error ? error.message : 'Local Gemma inference failed.'
+        set({ localStatus: 'error' })
         setDirectorFailure(set, message)
       }
     } finally {

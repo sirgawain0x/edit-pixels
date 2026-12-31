@@ -55,12 +55,10 @@ function ProjectsIndex() {
     configured: walletConfigured,
     ready: walletReady,
     authenticated,
-    wallet,
     connect,
   } = useWalletContext()
-  const walletConnected = Boolean(authenticated && wallet)
   // Wait for Privy init only — smart account provisioning runs in the background.
-  const requireWalletForNewProject = walletConfigured && walletReady && !walletConnected
+  const requireWalletForNewProject = walletConfigured && walletReady && !authenticated
   const walletInitializing = walletConfigured && !walletReady
   const importAvailable = isLocalWorkspaceFolderAvailable()
   const createAvailable = isLocalWorkspaceFolderAvailable()

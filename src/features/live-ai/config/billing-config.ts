@@ -26,22 +26,6 @@ export function getLiveAiBillingConfigIssues(): LiveAiBillingConfigIssue[] {
     })
   }
 
-  const alchemyKey = import.meta.env.VITE_ALCHEMY_API_KEY as string | undefined
-  if (!alchemyKey?.trim()) {
-    issues.push({
-      code: 'missing_alchemy_api_key',
-      message: 'Set VITE_ALCHEMY_API_KEY for smart wallet and Arbitrum RPC.',
-    })
-  }
-
-  const policyId = import.meta.env.VITE_ALCHEMY_POLICY_ID as string | undefined
-  if (!policyId?.trim()) {
-    issues.push({
-      code: 'missing_alchemy_policy',
-      message: 'Set VITE_ALCHEMY_POLICY_ID for gas sponsorship on user operations.',
-    })
-  }
-
   return issues
 }
 

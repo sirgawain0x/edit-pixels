@@ -47,6 +47,48 @@ interface ApplyResolvedTimelineDropOptions<TTracks> {
   setTracks: (tracks: TTracks) => void
 }
 
+interface ExecuteResolvedTimelineDropOptions<TTracks> {
+  addItem: (item: TimelineItem) => void
+  addItems: (items: TimelineItem[]) => void
+  emptyMessage: string
+  getCurrentTracks: () => TTracks
+  logger: DropLogger
+  notify: DropNotifications
+  onItemsResolved?: (items: TimelineItem[]) => void
+  partialFailureLabel: string
+  requestedCount: number
+  resolveDrop: () => Promise<{
+    items: TimelineItem[]
+    tracks: TTracks
+  }>
+  setTracks: (tracks: TTracks) => void
+}
+
+export function parseTimelineDragJsonPayload(
+  rawJson: string,
+  logger: DropLogger,
+): { ok: true; data: unknown } | { ok: false } {
+  try {
+    return { ok: true, data: JSON.parse(rawJson) as unknown }
+  } catch (error) {
+    logger.warn('Failed to parse drag payload, falling back to file-drop handling', error)
+    return { ok: false }
+  }
+}
+
+export function isCompositionDragPayload(payload: unknown): payload is {
+  type: 'composition'
+  compositionId: string
+  name: string
+  durationInFrames: number
+} {
+  return (
+    !!payload &&
+    typeof payload === 'object' &&
+    (payload as { type?: unknown }).type === 'composition'
+  )
+}
+
 function isParsedMediaItemPayload(payload: unknown): payload is {
   type: 'media-item'
   mediaId: string
@@ -251,4 +293,40 @@ export function applyResolvedTimelineDrop<TTracks>({
   }
 
   return true
+}
+
+export async function executeResolvedTimelineDrop<TTracks>({
+  addItem,
+  addItems,
+  emptyMessage,
+  getCurrentTracks,
+  logger,
+  notify,
+  onItemsResolved,
+  partialFailureLabel,
+  requestedCount,
+  resolveDrop,
+  setTracks,
+}: ExecuteResolvedTimelineDropOptions<TTracks>): Promise<boolean> {
+  try {
+    const dropResult = await resolveDrop()
+    onItemsResolved?.(dropResult.items)
+    return applyResolvedTimelineDrop({
+      addItem,
+      addItems,
+      currentTracks: getCurrentTracks(),
+      dropResult,
+      emptyMessage,
+      notify,
+      partialFailureLabel,
+      requestedCount,
+      setTracks,
+    })
+  } catch (error) {
+    logger.error('Failed to place dropped timeline media:', error)
+    notify.error(emptyMessage, {
+      description: error instanceof Error ? error.message : 'Please try again.',
+    })
+    return false
+  }
 }

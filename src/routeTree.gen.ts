@@ -16,6 +16,8 @@ import { Route as ProjectsIndexRouteImport } from './routes/projects/index'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as ProjectsNewRouteImport } from './routes/projects/new'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects/$projectId'
+import { Route as OauthConsentRouteImport } from './routes/oauth/consent'
+import { Route as OauthCheckoutRouteImport } from './routes/oauth/checkout'
 import { Route as EditorProjectIdRouteImport } from './routes/editor/$projectId'
 import { Route as DocsSlugRouteImport } from './routes/docs/$slug'
 
@@ -54,6 +56,16 @@ const ProjectsProjectIdRoute = ProjectsProjectIdRouteImport.update({
   path: '/projects/$projectId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OauthConsentRoute = OauthConsentRouteImport.update({
+  id: '/oauth/consent',
+  path: '/oauth/consent',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OauthCheckoutRoute = OauthCheckoutRouteImport.update({
+  id: '/oauth/checkout',
+  path: '/oauth/checkout',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EditorProjectIdRoute = EditorProjectIdRouteImport.update({
   id: '/editor/$projectId',
   path: '/editor/$projectId',
@@ -73,6 +85,8 @@ export interface FileRoutesByFullPath {
   '/changelog': typeof ChangelogRoute
   '/docs/$slug': typeof DocsSlugRoute
   '/editor/$projectId': typeof EditorProjectIdRoute
+  '/oauth/checkout': typeof OauthCheckoutRoute
+  '/oauth/consent': typeof OauthConsentRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/projects/new': typeof ProjectsNewRoute
   '/docs/': typeof DocsIndexRoute
@@ -84,6 +98,8 @@ export interface FileRoutesByTo {
   '/changelog': typeof ChangelogRoute
   '/docs/$slug': typeof DocsSlugRoute
   '/editor/$projectId': typeof EditorProjectIdRoute
+  '/oauth/checkout': typeof OauthCheckoutRoute
+  '/oauth/consent': typeof OauthConsentRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/projects/new': typeof ProjectsNewRoute
   '/docs': typeof DocsIndexRoute
@@ -96,6 +112,8 @@ export interface FileRoutesById {
   '/changelog': typeof ChangelogRoute
   '/docs/$slug': typeof DocsSlugRoute
   '/editor/$projectId': typeof EditorProjectIdRoute
+  '/oauth/checkout': typeof OauthCheckoutRoute
+  '/oauth/consent': typeof OauthConsentRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/projects/new': typeof ProjectsNewRoute
   '/docs/': typeof DocsIndexRoute
@@ -109,6 +127,8 @@ export interface FileRouteTypes {
     | '/changelog'
     | '/docs/$slug'
     | '/editor/$projectId'
+    | '/oauth/checkout'
+    | '/oauth/consent'
     | '/projects/$projectId'
     | '/projects/new'
     | '/docs/'
@@ -120,6 +140,8 @@ export interface FileRouteTypes {
     | '/changelog'
     | '/docs/$slug'
     | '/editor/$projectId'
+    | '/oauth/checkout'
+    | '/oauth/consent'
     | '/projects/$projectId'
     | '/projects/new'
     | '/docs'
@@ -131,6 +153,8 @@ export interface FileRouteTypes {
     | '/changelog'
     | '/docs/$slug'
     | '/editor/$projectId'
+    | '/oauth/checkout'
+    | '/oauth/consent'
     | '/projects/$projectId'
     | '/projects/new'
     | '/docs/'
@@ -143,6 +167,8 @@ export interface RootRouteChildren {
   ChangelogRoute: typeof ChangelogRoute
   DocsSlugRoute: typeof DocsSlugRoute
   EditorProjectIdRoute: typeof EditorProjectIdRoute
+  OauthCheckoutRoute: typeof OauthCheckoutRoute
+  OauthConsentRoute: typeof OauthConsentRoute
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRoute
   ProjectsNewRoute: typeof ProjectsNewRoute
   DocsIndexRoute: typeof DocsIndexRoute
@@ -200,6 +226,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsProjectIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/oauth/consent': {
+      id: '/oauth/consent'
+      path: '/oauth/consent'
+      fullPath: '/oauth/consent'
+      preLoaderRoute: typeof OauthConsentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/oauth/checkout': {
+      id: '/oauth/checkout'
+      path: '/oauth/checkout'
+      fullPath: '/oauth/checkout'
+      preLoaderRoute: typeof OauthCheckoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/editor/$projectId': {
       id: '/editor/$projectId'
       path: '/editor/$projectId'
@@ -223,6 +263,8 @@ const rootRouteChildren: RootRouteChildren = {
   ChangelogRoute: ChangelogRoute,
   DocsSlugRoute: DocsSlugRoute,
   EditorProjectIdRoute: EditorProjectIdRoute,
+  OauthCheckoutRoute: OauthCheckoutRoute,
+  OauthConsentRoute: OauthConsentRoute,
   ProjectsProjectIdRoute: ProjectsProjectIdRoute,
   ProjectsNewRoute: ProjectsNewRoute,
   DocsIndexRoute: DocsIndexRoute,

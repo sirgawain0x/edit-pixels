@@ -1,17 +1,24 @@
 {
-  "version": 1,
   "skills": {
+    "modern-web-guidance": {
+      "commit": "9eb7c2884b645e85d6da1731fcaa96f5146f01a6",
+      "computedHash": "3bbe99737af239ef4acf33763f7cdf2c9695a0f9a46d07597908a264708d7002",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
+    },
     "upstash-ratelimit-js": {
-      "source": "upstash/skills",
-      "sourceType": "github",
+      "computedHash": "3f8eab1f1217bcc09cd044f51cb586c49566525d4ef50d9f2b51a725c4a4bfb9",
       "skillPath": "skills/upstash-ratelimit-js/SKILL.md",
-      "computedHash": "d5903c53a9b83b798f81826f7bf068ddb202ea30d7dfc462f16c8ffbcc9e4d59"
+      "source": "upstash/skills",
+      "sourceType": "github"
     },
     "upstash-redis-js": {
-      "source": "upstash/skills",
-      "sourceType": "github",
+      "computedHash": "647f784f81539ca014107c897ed44cde9c12300bbbdda96f28a5246dc2e4fd11",
       "skillPath": "skills/upstash-redis-js/SKILL.md",
-      "computedHash": "a8796862d42bf73bd38c370ab3c99c6230e5790c7886e6ed4ac25004851b5fc9"
+      "source": "upstash/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

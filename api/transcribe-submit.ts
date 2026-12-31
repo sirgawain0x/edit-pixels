@@ -139,6 +139,7 @@ async function verifySubmitPayment(input: {
   paymentTxHash: string | undefined
   signer: `0x${string}`
   payer: string
+  payerOmitted: boolean
 }): Promise<PaymentCheck> {
   const minWei = minWeiOf(input.minCrtvaiWei)
   if (minWei === null) {
@@ -153,6 +154,7 @@ async function verifySubmitPayment(input: {
     paymentTxHash: input.paymentTxHash,
     signer: input.signer,
     payer: input.payer,
+    payerOmitted: input.payerOmitted,
     quote: { minCrtvaiWei: minWei },
     purpose: 'transcribe',
   })
@@ -237,6 +239,7 @@ export async function POST(request: Request): Promise<Response> {
         paymentTxHash: req.paymentTxHash,
         signer,
         payer,
+        payerOmitted: body.payerAddress === undefined && body.payer_address === undefined,
       })
   if (!payment.ok) return payment.response
 

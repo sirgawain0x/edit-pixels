@@ -77,6 +77,7 @@ import { opfsService } from './opfs-service'
 import { proxyService } from './proxy-service'
 import { ensureFileHandlePermission, FileAccessError } from './file-access'
 import { enqueueBackgroundMediaWork } from './background-media-work'
+import { downloadMediaUrl } from './download-media-url'
 import {
   getGeneratedImageDimensions,
   getThumbnailDimensions,
@@ -134,15 +135,36 @@ function normalizeMimeType(value: string | null | undefined): string {
   return value?.split(';')[0]?.trim().toLowerCase() ?? ''
 }
 
-function isPageMimeType(mimeType: string): boolean {
-  return mimeType.startsWith('text/') || mimeType === 'application/xhtml+xml'
-}
-
 function isKnownMediaPageHost(hostname: string): boolean {
   const normalized = hostname.toLowerCase()
   return PAGE_URL_IMPORT_HOSTS.some(
     (host) => normalized === host || normalized.endsWith(`.${host}`),
   )
+}
+
+function requireDownloadedMedia(
+  response: Awaited<ReturnType<typeof downloadMediaUrl>>,
+  hostname: string,
+): Blob {
+  if (!response.ok) {
+    throw new Error(
+      `Failed to download media (${response.status}${response.statusText ? ` ${response.statusText}` : ''}).`,
+    )
+  }
+
+  if (response.isPage) {
+    throw new Error(
+      isKnownMediaPageHost(hostname)
+        ? 'YouTube and similar page URLs are not direct media files here yet. Paste a direct MP4/MP3/image URL, or download the media first.'
+        : 'That URL points to a web page, not a media file. Paste the direct file URL instead.',
+    )
+  }
+
+  if (!response.blob?.size) {
+    throw new Error('The downloaded file was empty.')
+  }
+
+  return response.blob
 }
 
 function extractContentDispositionFileName(contentDisposition: string | null): string | null {
@@ -824,9 +846,9 @@ class MediaLibraryService {
   private async fetchMediaFromUrl(url: string): Promise<File> {
     const parsedUrl = parseMediaImportUrl(url.trim())
 
-    let response: Response
+    let response: Awaited<ReturnType<typeof downloadMediaUrl>>
     try {
-      response = await fetch(parsedUrl.toString())
+      response = await downloadMediaUrl(parsedUrl.toString())
     } catch (error) {
       logger.warn(`Failed to fetch media URL "${parsedUrl.toString()}":`, error)
       throw new Error(
@@ -834,34 +856,12 @@ class MediaLibraryService {
       )
     }
 
-    if (!response.ok) {
-      throw new Error(
-        `Failed to download media (${response.status}${response.statusText ? ` ${response.statusText}` : ''}).`,
-      )
-    }
-
-    const responseMimeType = normalizeMimeType(response.headers.get('content-type'))
-    if (isPageMimeType(responseMimeType)) {
-      if (isKnownMediaPageHost(parsedUrl.hostname)) {
-        throw new Error(
-          'YouTube and similar page URLs are not direct media files here yet. Paste a direct MP4/MP3/image URL, or download the media first.',
-        )
-      }
-      throw new Error(
-        'That URL points to a web page, not a media file. Paste the direct file URL instead.',
-      )
-    }
-
-    const blob = await response.blob()
-    if (blob.size === 0) {
-      throw new Error('The downloaded file was empty.')
-    }
-
-    const mimeType = normalizeMimeType(blob.type) || responseMimeType
+    const blob = requireDownloadedMedia(response, parsedUrl.hostname)
+    const mimeType = normalizeMimeType(blob.type) || response.mimeType
     const fileName = buildImportedUrlFileName(
       parsedUrl.toString(),
       response.url,
-      response.headers.get('content-disposition'),
+      response.contentDisposition,
       mimeType,
     )
 

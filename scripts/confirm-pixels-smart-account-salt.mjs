@@ -1,15 +1,13 @@
 #!/usr/bin/env node
 // fallow-ignore-file unused-file
 /**
- * Offline check: decode CREATE2 salt from Alchemy wallet_requestAccount factoryData.
+ * Decode CREATE2 salt from Alchemy wallet_requestAccount factoryData.
  * Usage: ALCHEMY_API_KEY=... node scripts/confirm-pixels-smart-account-salt.mjs [signerAddress]
  */
 import { alchemyWalletTransport, createSmartWalletClient } from '@alchemy/wallet-apis'
 import { getModularAccountV2AddressFromFactoryData, DefaultAddress } from '@alchemy/smart-accounts'
 import { base } from 'viem/chains'
 import { createPublicClient, decodeFunctionData, http, parseAbi } from 'viem'
-
-const PIXELS_SMART_ACCOUNT_ID = 'e1459502-d074-4044-81e1-e7b2744a60b0'
 
 const accountFactoryAbi = parseAbi([
   'function createSemiModularAccount(address owner, uint256 salt) returns (address)',
@@ -58,8 +56,7 @@ const resp = await client.request({
   params: [
     {
       signerAddress,
-      id: PIXELS_SMART_ACCOUNT_ID,
-      creationHint: { accountType: 'sma-b' },
+      creationHint: { accountType: 'sma-b', salt: '0x0', createAdditional: true },
       includeCounterfactualInfo: true,
     },
   ],

@@ -1,4 +1,4 @@
-import type { TFunction } from 'i18next'
+import { createInstance } from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { runGuardedDirectorBatchPlacement } from './director-batch-timeline-orchestration'
 import type { DirectorBatchShotJob } from './director-batch-queue'
@@ -47,8 +47,9 @@ const jobs: DirectorBatchShotJob[] = [
   },
 ]
 
-const t = ((key: string, opts?: { defaultValue?: string }) =>
-  opts?.defaultValue ?? key) as TFunction
+const i18n = createInstance()
+await i18n.init({ lng: 'en', fallbackLng: false, resources: { en: { translation: {} } } })
+const t = i18n.getFixedT('en')
 
 describe('runGuardedDirectorBatchPlacement', () => {
   beforeEach(() => {

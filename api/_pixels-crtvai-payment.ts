@@ -46,6 +46,8 @@ export function verifyCrtvaiPaymentFromReceipt(options: {
   payerAddress: Address
   treasuryAddress: Address
   minAmountWei: bigint
+  tokenAddress?: Address
+  tokenSymbol?: string
 }): CrtvaiPaymentVerifyResult {
   if (options.receipt.status !== 'success') {
     return { ok: false, reason: 'Payment transaction failed' }
@@ -100,14 +102,14 @@ export function verifyCrtvaiPaymentFromReceipt(options: {
     }
   }
 
-  const allowedFrom = new Set(
-    allowedTransferFromAddresses(signer).map((a) => a.toLowerCase()),
-  )
+  const allowedFrom = new Set(allowedTransferFromAddresses(signer).map((a) => a.toLowerCase()))
   const treasuryTopic = topicAddress(treasury)
 
+  const tokenAddress = (options.tokenAddress ?? CRTVAI_DIAMOND_ADDRESS).toLowerCase()
+  const tokenSymbol = options.tokenSymbol ?? 'CRTVAI'
   const matching: Array<{ logIndex: number; amountWei: bigint; from: Address }> = []
   for (const log of options.receipt.logs) {
-    if (log.address.toLowerCase() !== CRTVAI_DIAMOND_ADDRESS.toLowerCase()) continue
+    if (log.address.toLowerCase() !== tokenAddress) continue
     if (!log.topics[0] || log.topics[0].toLowerCase() !== ERC20_TRANSFER_TOPIC) {
       continue
     }
@@ -124,7 +126,7 @@ export function verifyCrtvaiPaymentFromReceipt(options: {
   const hit = matching.find((m) => m.amountWei >= options.minAmountWei)
   if (!hit) {
     if (matching.length === 0) {
-      return { ok: false, reason: 'No matching CRTVAI transfer to treasury found' }
+      return { ok: false, reason: `No matching ${tokenSymbol} transfer to treasury found` }
     }
     const total = matching.reduce((sum, m) => sum + m.amountWei, 0n)
     return {
