@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -28,7 +29,7 @@ export function DirectorInvoiceCard({
   paying: boolean
   onConfirm: () => void
   onCancel: () => void
-  t: (key: string, opts?: { defaultValue: string; [key: string]: string | number }) => string
+  t: TFunction
 }) {
   const { quote } = invoice
   const insufficient = balance < quote.crtvaiDisplay

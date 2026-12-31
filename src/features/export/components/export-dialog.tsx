@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import {
   Dialog,
   DialogContent,
@@ -204,7 +205,7 @@ const EXPORT_PRESETS: ExportPreset[] = [
 function getResolutionOptions(
   projectWidth: number,
   projectHeight: number,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
 ) {
   const scales = [1, 0.666, 0.5]
 
@@ -285,14 +286,14 @@ function ExportPreflightPanel({ preflight }: { preflight: ExportPreflightResult 
                       : 'text-green-500'
               }
             >
-              {t(check.titleKey, check.titleParams)}
+              {t(check.titleKey, check.titleParams ?? {})}
             </span>
             <span className="text-muted-foreground">
               {' '}
-              — {t(check.detailKey, check.detailParams)}
+              — {t(check.detailKey, check.detailParams ?? {})}
             </span>
             {check.fixKey && (
-              <span className="text-muted-foreground"> {t(check.fixKey, check.fixParams)}</span>
+              <span className="text-muted-foreground"> {t(check.fixKey, check.fixParams ?? {})}</span>
             )}
           </div>
         ))}

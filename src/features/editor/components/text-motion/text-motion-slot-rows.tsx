@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { X } from 'lucide-react'
 import type { TextItem } from '@/types/timeline'
 import type {
@@ -46,8 +47,6 @@ const PRESETS_BY_SLOT: Record<TextMotionSlot, readonly TextMotionPreset[]> = {
 const ORDER_OPTIONS: readonly TextMotionOrder[] = ['forward', 'backward', 'center', 'random']
 const UNIT_OPTIONS: readonly TextMotionUnit[] = ['character', 'word', 'line', 'whole-clip']
 
-type TranslateFn = (key: string, options?: Record<string, unknown>) => string
-
 interface TextMotionSlotRowProps {
   slot: TextMotionSlot
   presets: readonly TextMotionPreset[]
@@ -58,7 +57,7 @@ interface TextMotionSlotRowProps {
   onLiveEdit: (slot: TextMotionSlot, partial: Partial<TextMotionEffectBase>) => void
   onCommitEdit: (slot: TextMotionSlot, partial: Partial<TextMotionEffectBase>) => void
   showHeading: boolean
-  t: TranslateFn
+  t: TFunction
 }
 
 /**

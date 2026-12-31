@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { useParams } from '@tanstack/react-router'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import {
@@ -81,7 +82,7 @@ function statusLabel(
   paying: boolean,
   isLocalMode: boolean,
   localStatus: string,
-  t: (key: string, opts?: { defaultValue: string }) => string,
+  t: TFunction,
 ): string {
   if (paying) return t('director.status.paying', { defaultValue: 'Paying' })
   if (isLocalMode && ['downloading', 'loading'].includes(localStatus)) {
@@ -254,7 +255,7 @@ function DirectorReleasedPaymentBanner({
   disabled: boolean
   onRetry: () => void
   onDismiss: () => void
-  t: (key: string, opts?: { defaultValue: string }) => string
+  t: TFunction
 }) {
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3">

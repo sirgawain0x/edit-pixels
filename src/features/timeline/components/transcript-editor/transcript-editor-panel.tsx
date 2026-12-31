@@ -1361,7 +1361,7 @@ function ScopeToggle({
 }: {
   scope: TranscriptScope
   onChange: (scope: TranscriptScope) => void
-  t: (key: string, options?: Record<string, unknown>) => string
+  t: Translate
 }) {
   const options: { value: TranscriptScope; label: string }[] = [
     { value: 'selection', label: t('transcript.scopeSelection', { defaultValue: 'Selection' }) },

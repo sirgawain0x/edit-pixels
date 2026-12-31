@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { CheckCircle2, Clapperboard, Film, Loader2, RefreshCw, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -63,7 +64,7 @@ interface DirectorBatchPanelProps {
 
 function pathLabel(
   path: DirectorBatchPath,
-  t: (key: string, opts?: { defaultValue: string }) => string,
+  t: TFunction,
 ): string {
   switch (path) {
     case 'allOmni':
