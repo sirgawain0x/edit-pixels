@@ -1,0 +1,105 @@
+import { beforeEach, afterEach, it, expect, vi } from 'vitest'
+import type { Batch, Account } from './store.js'
+import { work, sweep } from './worker.js'
+import { prices, allocate } from './order.js'
+import { Rejected } from './providers.js'
+const create = vi.fn()
+const check = vi.fn()
+const review = vi.fn()
+let batch: Batch
+let account: Account
+vi.mock('./store.js', () => ({
+  google: async () => Response.json({}),
+  mutate: async (_id: string, _owner: unknown, fn: (b: Batch, a: Account) => void) => {
+    const next = structuredClone(batch)
+    fn(next, account)
+    batch = next
+    return structuredClone(next)
+  },
+  pending: async () => [structuredClone(batch)],
+}))
+vi.mock('../_redis-client.js', () => ({
+  getRedis: async () => ({ incr: async () => 2, get: async () => null }),
+}))
+vi.mock('./providers.js', () => ({
+  submit: (...args: unknown[]) => create(...args),
+  poll: (...args: unknown[]) => check(...args),
+  review: (...args: unknown[]) => review(...args),
+  Rejected: class extends Error {},
+  Throttled: class extends Error {},
+}))
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.clearAllMocks()
+  const scene = {
+    shotId: 'a',
+    prompt: 'test',
+    duration: 6,
+    primary: 'seedance' as const,
+    ratio: '16:9',
+    pair: true,
+  }
+  batch = {
+    owner: 'owner',
+    id: 'order',
+    state: 'paid',
+    settledAt: Date.now(),
+    created: Date.now(),
+    expires: 1,
+    applied: '0',
+    due: '10000',
+    projectId: 'p',
+    scenes: [scene],
+    tasks: {},
+    lines: allocate(prices([scene], 10000, 80000), 10000n),
+  }
+  account = { balance: '0' }
+  create.mockResolvedValue('job')
+  check.mockResolvedValue(true)
+  review.mockResolvedValue({ winner: 'muse', reason: 'Better motion' })
+})
+afterEach(() => vi.useRealTimers())
+it('stores remote ids, polls once per lease, and starts review after both arrive', async () => {
+  await work('order', '0-seedance')
+  await work('order', '0-muse')
+  await expect(work('order', '0-muse')).rejects.toThrow('stale')
+  await expect(work('order', '0-review')).rejects.toThrow('stale')
+  vi.advanceTimersByTime(20000)
+  await work('order', '0-seedance')
+  await work('order', '0-muse')
+  await work('order', '0-review')
+  await expect(work('order', '0-review')).rejects.toThrow('stale')
+  expect(batch.state).toBe('complete')
+  expect(account.performance?.muse?.reviewWins).toBe(1)
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(check).toHaveBeenCalledTimes(2)
+  expect(review).toHaveBeenCalledTimes(1)
+})
+it('continues with one delivered result and restores both undelivered lines', async () => {
+  create.mockRejectedValueOnce(new Rejected())
+  await work('order', '0-muse')
+  await work('order', '0-seedance')
+  vi.advanceTimersByTime(20000)
+  await work('order', '0-seedance')
+  expect(batch.state).toBe('complete')
+  expect(BigInt(account.balance)).toBe(10000n - BigInt(batch.lines[0]!.wei))
+  expect(review).not.toHaveBeenCalled()
+})
+it('quarantines timeouts instead of repeating a paid submission', async () => {
+  create.mockRejectedValueOnce(new Error('timeout'))
+  await work('order', '0-muse')
+  await sweep()
+  await expect(work('order', '0-muse')).rejects.toThrow('stale')
+  expect(create).toHaveBeenCalledTimes(1)
+  expect(batch.lines[1]?.state).toBe('uncertain')
+})
+it('retries a failed download without repeating a paid submission', async () => {
+  check.mockRejectedValueOnce(new Error('lost connection'))
+  await work('order', '0-muse')
+  vi.advanceTimersByTime(20000)
+  await work('order', '0-muse')
+  vi.advanceTimersByTime(30000)
+  await work('order', '0-muse')
+  expect(create).toHaveBeenCalledTimes(1)
+  expect(batch.lines[1]?.state).toBe('ready')
+})

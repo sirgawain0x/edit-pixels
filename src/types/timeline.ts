@@ -56,6 +56,13 @@ export interface AudioDuckingSettings {
 
 // Base type for all timeline items (following Composition pattern)
 type BaseTimelineItem = {
+  directorTake?: {
+    orderId: string
+    shotId: string
+    placeholder: boolean
+    active?: 'seedance' | 'muse'
+    media: Partial<Record<'seedance' | 'muse', string>>
+  }
   id: string
   trackId: string
   from: number // Start frame (Composition convention)

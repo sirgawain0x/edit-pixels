@@ -48,7 +48,7 @@ function findMediaForJob(
   )
 }
 
-function buildDirectorBatchVideoItem(
+export function buildDirectorBatchVideoItem(
   media: MediaMetadata,
   blobUrl: string,
   trackId: string,

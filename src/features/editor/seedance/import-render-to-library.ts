@@ -32,7 +32,7 @@ async function fetchRenderVideoBlob(videoUrl: string): Promise<Blob> {
 export async function importRenderVideoToLibrary(
   videoUrl: string,
   projectId: string,
-  provider: PixelsRenderProvider,
+  provider: PixelsRenderProvider | 'muse',
   shotId?: string,
 ): Promise<{ fileName: string; mediaId: string }> {
   const blob = await fetchRenderVideoBlob(videoUrl)
@@ -41,11 +41,13 @@ export async function importRenderVideoToLibrary(
     type: blob.type || 'video/mp4',
   })
   const tags =
-    provider === 'seedance'
-      ? ['ai-generated', 'director', 'seedance']
-      : provider === 'omni'
-        ? ['ai-generated', 'director', 'omni', 'pixels']
-        : ['ai-generated', 'director', 'veo', 'pixels']
+    provider === 'muse'
+      ? ['ai-generated', 'director', 'muse']
+      : provider === 'seedance'
+        ? ['ai-generated', 'director', 'seedance']
+        : provider === 'omni'
+          ? ['ai-generated', 'director', 'omni', 'pixels']
+          : ['ai-generated', 'director', 'veo', 'pixels']
   const { mediaLibraryService } = await importMediaLibraryService()
   const media = await mediaLibraryService.importGeneratedVideo(file, projectId, { tags })
   await useMediaLibraryStore.getState().loadMediaItems()
