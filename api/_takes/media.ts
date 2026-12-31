@@ -53,7 +53,7 @@ export async function serve(token: string) {
 export async function clean(name: string) {
   await google(uri(name), { method: 'DELETE' })
 }
-export async function inspect(blob: Blob) {
+async function inspect(blob: Blob) {
   const file = new Input({ formats: [MP4], source: new BlobSource(blob) })
   try {
     const track = await file.getPrimaryVideoTrack()

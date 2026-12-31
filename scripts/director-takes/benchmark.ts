@@ -10,16 +10,46 @@ const fixture = z.object({
   human: z.enum(['A', 'B', 'tie']),
   cleaner: z.enum(['A', 'B', 'tie']),
 })
-async function main() {
-  const bucket = process.env.TAKES_TEST_BUCKET
-  if (
-    !bucket ||
-    !process.env.TAKES_BUCKET ||
-    !process.env.GOOGLE_CLOUD_PROJECT ||
-    bucket === process.env.TAKES_BUCKET ||
-    process.env.TAKES_BENCHMARK !== '1'
+
+async function compare({ brief, clips, human, cleaner }: z.infer<typeof fixture>) {
+  const start = Date.now()
+  const [live, forward, reverse] = await Promise.all([
+    gemini(
+      'Compare A and B for motion, continuity, defects and alignment. Return JSON {winner:"A" or "B" or "tie",reason:"one sentence"}. Brief: ' +
+        JSON.stringify(brief),
+      clips,
+    ).then((result) => ({ winner: result.winner, ms: Date.now() - start })),
+    score(brief, clips),
+    score(brief, [clips[1], clips[0]]),
+  ])
+  const reversed = reverse.choice === 'A' ? 'B' : reverse.choice === 'B' ? 'A' : 'tie'
+  process.stdout.write(
+    JSON.stringify({
+      live,
+      forward,
+      reverse,
+      orderStable: forward.choice === reversed,
+      agreesWithCreator: forward.choice === human,
+      geminiAgrees: live.winner === human,
+      defectAgreement: forward.answers.defects?.choice === cleaner,
+    }) + '\n',
   )
-    throw new Error('Isolated benchmark disabled')
+}
+function testBucket() {
+  const env = z
+    .object({
+      TAKES_BENCHMARK: z.literal('1'),
+      TAKES_TEST_BUCKET: z.string().min(1),
+      TAKES_BUCKET: z.string().min(1),
+      GOOGLE_CLOUD_PROJECT: z.string().min(1),
+    })
+    .parse(process.env)
+  const bucket = env.TAKES_TEST_BUCKET
+  if (bucket === env.TAKES_BUCKET) throw new Error('Use an isolated test bucket')
+  return bucket
+}
+async function main() {
+  const bucket = testBucket()
   const fixtures = z
     .array(fixture)
     .min(1)
@@ -33,28 +63,7 @@ async function main() {
       )
     )
       throw new Error('Use approved fixtures only')
-    const start = Date.now()
-    const [live, forward, reverse] = await Promise.all([
-      gemini(
-        'Compare A and B for motion, continuity, defects and alignment. Return JSON {winner:"A" or "B" or "tie",reason:"one sentence"}. Brief: ' +
-          JSON.stringify(brief),
-        clips,
-      ).then((result) => ({ winner: result.winner, ms: Date.now() - start })),
-      score(brief, clips),
-      score(brief, [clips[1], clips[0]]),
-    ])
-    const reversed = reverse.choice === 'A' ? 'B' : reverse.choice === 'B' ? 'A' : 'tie'
-    process.stdout.write(
-      JSON.stringify({
-        live,
-        forward,
-        reverse,
-        orderStable: forward.choice === reversed,
-        agreesWithCreator: forward.choice === human,
-        geminiAgrees: live.winner === human,
-        defectAgreement: forward.answers.defects?.choice === cleaner,
-      }) + '\n',
-    )
+    await compare({ brief, clips, human, cleaner, approved: true })
   }
 }
 void main()

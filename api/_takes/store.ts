@@ -30,7 +30,7 @@ export interface Account {
   balance: string
   reservation?: { id: string; amount: string; until: number }
 }
-export class Conflict extends Error {}
+class Conflict extends Error {}
 export async function google(url: string, init: RequestInit = {}) {
   const response = await fetch(url, {
     ...init,
@@ -79,6 +79,11 @@ export async function commit(...writes: ReturnType<typeof write>[]) {
     body: JSON.stringify({ writes }),
   })
 }
+function receiptWrites(oldReceipt: string | undefined, batch: Batch) {
+  return !oldReceipt && batch.receipt
+    ? [write('directorReceipts/' + batch.receipt, { order: batch.id })]
+    : []
+}
 export async function mutate(
   id: string,
   owner: string | undefined,
@@ -96,9 +101,7 @@ export async function mutate(
     try {
       await commit(
         write(orderKey(id), doc.value, doc.version),
-        ...(!oldReceipt && doc.value.receipt
-          ? [write('directorReceipts/' + doc.value.receipt, { order: id })]
-          : []),
+        ...receiptWrites(oldReceipt, doc.value),
         ...(before === JSON.stringify(account) ? [] : [write(key, account, wallet?.version)]),
       )
       return doc.value

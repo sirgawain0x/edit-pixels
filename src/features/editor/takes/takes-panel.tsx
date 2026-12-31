@@ -248,6 +248,141 @@ function Workspace({
     const timer = setInterval(() => poll.current(), 20000)
     return () => clearInterval(timer)
   }, [pending])
+
+  function renderOrder(order: TakeOrder) {
+    return (
+      <div className="space-y-2 break-words">
+        {!pending && (
+          <p>
+            {clip
+              ? 'Output will go to your media library.'
+              : 'Gemini reviews paired videos. You can swap takes later.'}{' '}
+            {order.lines.some((l) => l.service === 'muse')
+              ? 'Muse uses Meta cloud processing.'
+              : ''}
+          </p>
+        )}
+        {order.lines.map((l) => (
+          <div key={l.id} className="border-t pt-1">
+            <div>
+              {l.shotId} · {l.service === 'review' ? 'Gemini review' : l.service}
+            </div>
+            <div>
+              {amount(l.wei)} CRTVAI {pending && (l.credited ? '· credited' : l.state)}
+            </div>
+            {l.state === 'uncertain' && (
+              <p role="alert">Provider confirmation pending. Do not pay again.</p>
+            )}
+            {l.state === 'failed' && <p>Check this scene before export.</p>}
+            {l.reason && (
+              <p>
+                {l.winner} · {l.reason}
+              </p>
+            )}
+            {links[l.id] && (
+              <video className="w-full" controls muted preload="none" src={links[l.id]} />
+            )}
+          </div>
+        ))}
+        {clip && pending?.state === 'done' && order.lines.some((l) => l.state === 'ready') && (
+          <button className={button} onClick={() => void run(() => placeClipResult(order, clip))}>
+            Place silent result on a new track
+          </button>
+        )}
+        <p>Credits applied · {amount(order.applied)} CRTVAI</p>
+        <strong>
+          {['paid', 'complete'].includes(order.state) ? 'Paid' : 'Due'} · {amount(order.due)} CRTVAI
+        </strong>
+        {!pending && (
+          <div className="flex flex-wrap gap-1">
+            <button className={button} onClick={() => setOrder(undefined)}>
+              Edit
+            </button>
+            <button
+              className={button}
+              disabled={!ready && BigInt(order.due) > 0n}
+              onClick={() => void run(approve)}
+            >
+              Approve and render
+            </button>
+          </div>
+        )}
+      </div>
+    )
+  }
+  function renderRecovery(pending: Pending) {
+    return (
+      <>
+        {pending?.state === 'paying' && (
+          <div className="space-y-1 break-all">
+            <p>
+              Check your wallet for order {pending.id}. {pending.callId}
+            </p>
+            <input
+              className={field}
+              value={recoveryHash}
+              placeholder="Existing payment transaction hash"
+              onChange={(e) => setRecoveryHash(e.target.value)}
+            />
+            <button
+              className={button}
+              disabled={!/^0x[0-9a-fA-F]{64}$/.test(recoveryHash)}
+              onClick={() => void run(() => confirm({ ...pending, txHash: recoveryHash }))}
+            >
+              Verify existing payment
+            </button>
+            {!pending.callId && (
+              <button
+                className={button}
+                onClick={() =>
+                  void run(async () => {
+                    if (
+                      !window.confirm(
+                        'Only cancel if your wallet did not send a payment. Continue?',
+                      )
+                    )
+                      return
+                    await api('cancel', { id: pending.id })
+                    save(null)
+                    setOrder(undefined)
+                  })
+                }
+              >
+                Cancel unpaid checkout
+              </button>
+            )}
+          </div>
+        )}
+        {pending?.state === 'confirm' && (
+          <button className={button} onClick={() => void run(() => confirm(pending))}>
+            Retry confirmation without paying again
+          </button>
+        )}
+        {pending?.state === 'paid' && order?.state === 'complete' && pending.place && (
+          <button className={button} onClick={() => save({ ...pending, place: false })}>
+            Import to library only
+          </button>
+        )}
+        {pending && (
+          <button className={button} onClick={() => void run(() => refresh(pending))}>
+            Refresh order
+          </button>
+        )}
+        {pending?.state === 'done' && (
+          <button
+            className={button}
+            onClick={() => {
+              save(null)
+              setOrder(undefined)
+              setLinks({})
+            }}
+          >
+            New order
+          </button>
+        )}
+      </>
+    )
+  }
   const field = 'w-full rounded border bg-background p-1'
   return (
     <details
@@ -367,136 +502,9 @@ function Workspace({
             account. No renders were ordered.
           </p>
         )}
-        {order && order.state !== 'credited' && (
-          <div className="space-y-2 break-words">
-            {!pending && (
-              <p>
-                {clip
-                  ? 'Output will go to your media library.'
-                  : 'Gemini reviews paired videos. You can swap takes later.'}{' '}
-                {order.lines.some((l) => l.service === 'muse')
-                  ? 'Muse uses Meta cloud processing.'
-                  : ''}
-              </p>
-            )}
-            {order.lines.map((l) => (
-              <div key={l.id} className="border-t pt-1">
-                <div>
-                  {l.shotId} · {l.service === 'review' ? 'Gemini review' : l.service}
-                </div>
-                <div>
-                  {amount(l.wei)} CRTVAI {pending && (l.credited ? '· credited' : l.state)}
-                </div>
-                {l.state === 'uncertain' && (
-                  <p role="alert">Provider confirmation pending. Do not pay again.</p>
-                )}
-                {l.state === 'failed' && <p>Check this scene before export.</p>}
-                {l.reason && (
-                  <p>
-                    {l.winner} · {l.reason}
-                  </p>
-                )}
-                {links[l.id] && (
-                  <video className="w-full" controls muted preload="none" src={links[l.id]} />
-                )}
-              </div>
-            ))}
-            {clip && pending?.state === 'done' && order.lines.some((l) => l.state === 'ready') && (
-              <button
-                className={button}
-                onClick={() => void run(() => placeClipResult(order, clip))}
-              >
-                Place silent result on a new track
-              </button>
-            )}
-            <p>Credits applied · {amount(order.applied)} CRTVAI</p>
-            <strong>
-              {['paid', 'complete'].includes(order.state) ? 'Paid' : 'Due'} · {amount(order.due)}{' '}
-              CRTVAI
-            </strong>
-            {!pending && (
-              <div className="flex flex-wrap gap-1">
-                <button className={button} onClick={() => setOrder(undefined)}>
-                  Edit
-                </button>
-                <button
-                  className={button}
-                  disabled={!ready && BigInt(order.due) > 0n}
-                  onClick={() => void run(approve)}
-                >
-                  Approve and render
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-        {pending?.state === 'paying' && (
-          <div className="space-y-1 break-all">
-            <p>
-              Check your wallet for order {pending.id}. {pending.callId}
-            </p>
-            <input
-              className={field}
-              value={recoveryHash}
-              placeholder="Existing payment transaction hash"
-              onChange={(e) => setRecoveryHash(e.target.value)}
-            />
-            <button
-              className={button}
-              disabled={!/^0x[0-9a-fA-F]{64}$/.test(recoveryHash)}
-              onClick={() => void run(() => confirm({ ...pending, txHash: recoveryHash }))}
-            >
-              Verify existing payment
-            </button>
-            {!pending.callId && (
-              <button
-                className={button}
-                onClick={() =>
-                  void run(async () => {
-                    if (
-                      !window.confirm(
-                        'Only cancel if your wallet did not send a payment. Continue?',
-                      )
-                    )
-                      return
-                    await api('cancel', { id: pending.id })
-                    save(null)
-                    setOrder(undefined)
-                  })
-                }
-              >
-                Cancel unpaid checkout
-              </button>
-            )}
-          </div>
-        )}
-        {pending?.state === 'confirm' && (
-          <button className={button} onClick={() => void run(() => confirm(pending))}>
-            Retry confirmation without paying again
-          </button>
-        )}
-        {pending?.state === 'paid' && order?.state === 'complete' && pending.place && (
-          <button className={button} onClick={() => save({ ...pending, place: false })}>
-            Import to library only
-          </button>
-        )}
-        {pending && (
-          <button className={button} onClick={() => void run(() => refresh(pending))}>
-            Refresh order
-          </button>
-        )}
-        {pending?.state === 'done' && (
-          <button
-            className={button}
-            onClick={() => {
-              save(null)
-              setOrder(undefined)
-              setLinks({})
-            }}
-          >
-            New order
-          </button>
-        )}
+
+        {order && order.state !== 'credited' && renderOrder(order)}
+        {pending && renderRecovery(pending)}
         {busy && <p role="status">Working…</p>}
         {error && (
           <p role="alert" className="text-destructive">

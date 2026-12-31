@@ -14,7 +14,8 @@ function checkProject(projectId: string) {
   if (useMediaLibraryStore.getState().currentProjectId !== projectId)
     throw new Error('Open the original project to import this order.')
 }
-export async function assemble(order: TakeOrder, links: Record<string, string>, place: boolean) {
+
+async function importTakes(order: TakeOrder, links: Record<string, string>) {
   checkProject(order.projectId)
   const imported = new Map<string, string>()
   for (const line of order.lines) {
@@ -31,6 +32,23 @@ export async function assemble(order: TakeOrder, links: Record<string, string>, 
     localStorage.setItem(key, mediaId)
     imported.set(line.id, mediaId)
   }
+
+  return imported
+}
+function sceneMedia(
+  order: TakeOrder,
+  scene: TakeOrder['scenes'][number],
+  imported: Map<string, string>,
+) {
+  const media: Partial<Record<TakeProvider, string>> = {}
+  for (const line of order.lines)
+    if (line.shotId === scene.shotId && line.service !== 'review' && imported.has(line.id))
+      media[line.service] = imported.get(line.id)
+
+  return media
+}
+export async function assemble(order: TakeOrder, links: Record<string, string>, place: boolean) {
+  const imported = await importTakes(order, links)
   if (!place) return
   checkProject(order.projectId)
   const { items, tracks, fps, addItemsOnNewTracks } = useTimelineStore.getState()
@@ -48,10 +66,8 @@ export async function assemble(order: TakeOrder, links: Record<string, string>, 
     const time = timings.find((t) => t.shotId === scene.shotId)
     if (!time) throw new Error('Missing scene timing')
     const choice = selectedTake(scene, order.lines)
-    const media: Partial<Record<TakeProvider, string>> = {}
-    for (const line of order.lines)
-      if (line.shotId === scene.shotId && line.service !== 'review' && imported.has(line.id))
-        media[line.service] = imported.get(line.id)
+
+    const media = sceneMedia(order, scene, imported)
     const directorTake = { orderId: order.id, shotId: scene.shotId, media, placeholder: !choice }
     if (!choice || choice.service === 'review') {
       clips.push({

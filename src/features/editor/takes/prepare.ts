@@ -4,17 +4,17 @@ import { resolveMediaUrl } from '../deps/media-library'
 import { useTimelineStore, useKeyframesStore } from '../deps/timeline-store'
 import { useProjectStore } from '../deps/projects'
 
-export async function prepare(clip: VideoItem, version: 'edited' | 'original') {
-  const { fps, tracks } = useTimelineStore.getState()
-  const track = tracks.find((t) => t.id === clip.trackId)
-  if (!track || !clip.mediaId) throw new Error('Choose a source video.')
-  const edited = version === 'edited'
+function geometry(clip: VideoItem, edited: boolean) {
   const project = useProjectStore.getState().currentProject?.metadata
   const width = (edited ? project?.width : clip.sourceWidth) ?? 1280
   const height = (edited ? project?.height : clip.sourceHeight) ?? 720
   const landscape = width > height
   const ratio = width === height ? '1:1' : landscape ? '16:9' : '9:16'
   const resolution = { width: landscape ? 1280 : 720, height: height > width ? 1280 : 720 }
+
+  return { width, height, resolution, ratio }
+}
+function selection(clip: VideoItem, edited: boolean, fps: number) {
   const start = (clip.sourceStart ?? clip.trimStart ?? 0) / (clip.sourceFps ?? fps)
   const seconds = edited
     ? clip.durationInFrames / fps
@@ -22,6 +22,17 @@ export async function prepare(clip: VideoItem, version: 'edited' | 'original') {
       ? clip.sourceEnd / (clip.sourceFps ?? fps) - start
       : (clip.durationInFrames * (clip.speed ?? 1)) / fps
   if (seconds < 4 || seconds > 30) throw new Error('Choose a clip between 4 and 30 seconds.')
+
+  return { start, seconds }
+}
+export async function prepare(clip: VideoItem, version: 'edited' | 'original') {
+  const { fps, tracks } = useTimelineStore.getState()
+  const track = tracks.find((t) => t.id === clip.trackId)
+  if (!track || !clip.mediaId) throw new Error('Choose a source video.')
+  const edited = version === 'edited'
+
+  const { width, height, resolution, ratio } = geometry(clip, edited)
+  const { start, seconds } = selection(clip, edited, fps)
   const src = await resolveMediaUrl(clip.mediaId)
   const { Input, BlobSource, ALL_FORMATS, Conversion, Output, Mp4OutputFormat, BufferTarget } =
     await import('mediabunny')

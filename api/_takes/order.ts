@@ -66,7 +66,7 @@ export function applyBalance(total: bigint, balance: bigint) {
   const applied = balance < total ? balance : total
   return { applied: String(applied), due: String(total - applied) }
 }
-export function terminal(line: TakeLine) {
+function terminal(line: TakeLine) {
   return ['ready', 'failed', 'skipped'].includes(line.state)
 }
 export function canRun(order: TakeOrder, line: TakeLine) {

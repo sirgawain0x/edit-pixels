@@ -67,6 +67,65 @@ export async function sweep() {
     await dispatch(order).catch(() => console.warn('Queue pending', order.id))
   }
 }
+
+async function capacity(order: Batch, line: Batch['lines'][number], now: number) {
+  const redis = await getRedis().catch(() => null)
+  if (!redis) throw new Error('Limiter unavailable')
+  const key = 'takes:budget:' + line.service + ':' + Math.floor(now / 60000)
+  const accountKey = key + ':' + order.owner
+  const personal = await redis.incr(accountKey)
+  if (personal === 1) await redis.expire(accountKey, 120)
+  if (personal > Number(process.env.TAKES_ACCOUNT_RPM || 6)) throw new Throttled('60')
+  const count = await redis.incr(key)
+  if (count === 1) await redis.expire(key, 120)
+  const limit =
+    line.service === 'muse'
+      ? Number(process.env.TAKES_MUSE_RPM || 8)
+      : Number(process.env.TAKES_OTHER_RPM || 30)
+  if (!(count <= limit) || (await redis.get('takes:pause:' + line.service)))
+    throw new Throttled('60')
+
+  return redis
+}
+async function execute(order: Batch, lineId: string, redis: Awaited<ReturnType<typeof capacity>>) {
+  const id = order.id
+  const task = order.tasks[lineId]!
+  const line = order.lines.find((x) => x.id === lineId)!
+  const scene = order.scenes.find((x) => x.shotId === line.shotId)!
+  try {
+    if (line.service === 'review') {
+      Object.assign(line, await review(order, line, scene))
+      line.state = 'ready'
+    } else if (task.external) {
+      if (await poll(id, line, task.external)) line.state = 'ready'
+    } else {
+      task.external = await submit(scene, line, order.owner)
+      line.state = 'running'
+    }
+    task.retryAt = Date.now() + 15000
+  } catch (error) {
+    await onFailure(error, task, line, redis)
+  }
+}
+async function onFailure(
+  error: unknown,
+  task: Batch['tasks'][string],
+  line: Batch['lines'][number],
+  redis: Awaited<ReturnType<typeof capacity>>,
+) {
+  if (error instanceof Throttled) {
+    const delay = Math.max(60, Number(error.message) || 60)
+    await redis.set('takes:pause:' + line.service, '1', { ex: Math.ceil(delay) }).catch(() => {})
+    line.state = task.external ? 'running' : 'waiting'
+    task.retryAt = Date.now() + delay * 1000
+  } else if (error instanceof Rejected || line.service === 'review') line.state = 'failed'
+  else if (!task.external) line.state = 'uncertain'
+  else {
+    task.attempts = (task.attempts ?? 0) + 1
+    task.retryAt = Date.now() + Math.min(300000, 10000 * 2 ** task.attempts)
+    if (task.attempts >= 10) line.state = 'uncertain'
+  }
+}
 export async function work(id: string, lineId: string) {
   const now = Date.now()
   const lease = now + 180000
@@ -81,23 +140,9 @@ export async function work(id: string, lineId: string) {
   const task = order.tasks[lineId]!
   const line = order.lines.find((x) => x.id === lineId)!
   const scene = order.scenes.find((x) => x.shotId === line.shotId)!
-  const redis = await getRedis().catch(() => null)
-  try {
-    if (!redis) throw new Error('Limiter unavailable')
-    const key = 'takes:budget:' + line.service + ':' + Math.floor(now / 60000)
-    const accountKey = key + ':' + order.owner
-    const personal = await redis.incr(accountKey)
-    if (personal === 1) await redis.expire(accountKey, 120)
-    if (personal > Number(process.env.TAKES_ACCOUNT_RPM || 6)) throw new Throttled('60')
-    const count = await redis.incr(key)
-    if (count === 1) await redis.expire(key, 120)
-    const limit =
-      line.service === 'muse'
-        ? Number(process.env.TAKES_MUSE_RPM || 8)
-        : Number(process.env.TAKES_OTHER_RPM || 30)
-    if (!(count <= limit) || (await redis.get('takes:pause:' + line.service)))
-      throw new Throttled('60')
-  } catch {
+
+  const redis = await capacity(order, line, now).catch(() => null)
+  if (!redis) {
     await mutate(id, undefined, (b) => {
       if (b.tasks[lineId]?.lease !== lease) return
       const current = b.lines.find((l) => l.id === lineId)!
@@ -106,31 +151,8 @@ export async function work(id: string, lineId: string) {
     })
     return
   }
-  try {
-    if (line.service === 'review') {
-      Object.assign(line, await review(order, line, scene))
-      line.state = 'ready'
-    } else if (task.external) {
-      if (await poll(id, line, task.external)) line.state = 'ready'
-    } else {
-      task.external = await submit(scene, line, order.owner)
-      line.state = 'running'
-    }
-    task.retryAt = Date.now() + 15000
-  } catch (error) {
-    if (error instanceof Throttled) {
-      const delay = Math.max(60, Number(error.message) || 60)
-      await redis.set('takes:pause:' + line.service, '1', { ex: Math.ceil(delay) }).catch(() => {})
-      line.state = task.external ? 'running' : 'waiting'
-      task.retryAt = Date.now() + delay * 1000
-    } else if (error instanceof Rejected || line.service === 'review') line.state = 'failed'
-    else if (!task.external) line.state = 'uncertain'
-    else {
-      task.attempts = (task.attempts ?? 0) + 1
-      task.retryAt = Date.now() + Math.min(300000, 10000 * 2 ** task.attempts)
-      if (task.attempts >= 10) line.state = 'uncertain'
-    }
-  }
+
+  await execute(order, lineId, redis)
   if (line.state === 'uncertain') console.error('Reconcile provider status', id, lineId)
   const updated = await mutate(id, undefined, (b, account) => {
     if (b.tasks[lineId]?.lease !== lease || b.state !== 'paid') throw new Error('Lease changed')

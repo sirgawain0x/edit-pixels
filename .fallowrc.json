@@ -2,6 +2,10 @@
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
   "entry": [
     "middleware.ts",
+    // Vercel, Cloud Run, and the offline Decision 2 evaluation CLI.
+    "api/director-takes.ts",
+    "scripts/director-takes/worker.ts",
+    "scripts/director-takes/benchmark.ts",
     "src/index.{ts,tsx,js,jsx}",
     "src/main.{ts,tsx,js,jsx}",
     "src/test/setup.ts",
